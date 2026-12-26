@@ -12,7 +12,7 @@
 Licht als MIDI-Noten in der DAW (gebaut und getestet für **Reaper**) – das Plugin schickt
 die Werte direkt als **Art-Net** raus. Kein QLC+, kein virtuelles MIDI-Kabel, kein Hintergrund-Skript.
 
-- Note = DMX-Kanal, Velocity = Wert, CC-Lanes für Fades
+- Note = DMX-Kanal, Velocity = Wert, Poly-Aftertouch für Fades auf einer Note
 - Eingebaute Fixture-Bibliothek (~1800 Geräte) plus eigene Fixtures
 - Patch-Editor, Live-Bühnenvorschau mit Farben und Strobe
 - Ausgabe per **Art-Net, sACN (E1.31), OSC oder OLA** oder **USB-DMX-Adapter** (Enttec DMX USB Pro
@@ -201,7 +201,7 @@ MIDI-Kanal  →  Universum + Block   (wie die Input-Blocks am X32)
 Note 0–127  →  Slot im Block       (Note 0 = erster Kanal des Blocks)
 Velocity    →  DMX-Wert            (1–127 → 2–255, 127 = voll)
 Note-Off    →  Ruhewert            (aus der Fixture-Datei, Standard 0)
-CC 0–119    →  gleicher Slot wie die Note, Wert bleibt stehen → für Fades
+Poly-AT     →  ändert den Wert einer gehaltenen Note → für Fades
 ```
 
 Standard-Zuordnung (unter *Einstellungen* änderbar):
@@ -212,9 +212,11 @@ Standard-Zuordnung (unter *Einstellungen* änderbar):
 | 5–8        | 1         | 1–4   | 1–512    |
 | 9–16       | aus       |       |          |
 
-**Fades:** Im MIDI-Editor eine CC-Lane mit derselben Nummer wie die Note öffnen und eine
-Kurve zeichnen (Slots 0–119 jedes Blocks). Poly-Aftertouch ändert eine gehaltene Note.
-Es gilt immer das letzte Event.
+**Fades:** Eine Note über den ganzen Fade halten und im MIDI-Editor von REAPER ihre Kurve
+zeichnen: die Lane *Poly Aftertouch* wählen und für diese Note zeichnen. Der Wert folgt der Kurve,
+solange die Note liegt (0–127 → 0–255), Note Off schickt ihn auf den Ruhewert. Geht auf jedem
+Slot, die Kurve gehört zur Note. Abschaltbar unter *Einstellungen → Auf Aftertouch hören*.
+MIDI-CCs tragen keine Werte (nur All Notes Off beim Stop zählt).
 
 ## Die Tabs
 
@@ -366,8 +368,7 @@ gelb/rot an. Es stürzt deswegen nicht ab, und die restliche Konfiguration läuf
 - „Art-Net Ausgabe“ aus = es wird gar nichts gesendet (z. B. wenn die Haus-Lichtanlage übernimmt).
 - Master und Blackout sind Plugin-Parameter und lassen sich automatisieren oder auf einen Controller legen.
 - Beim Stop sendet Reaper „All Notes Off“: alle Slots gehen auf ihren Ruhewert. Falls Reaper
-  dabei zusätzlich CCs zurücksetzt und Werte verstellt: in `config.txt` `cc_eingang = aus`
-  setzen oder das CC-Reset in den Preferences abschalten.
+  dabei zusätzlich CCs zurücksetzt: die stören nicht, CCs tragen im Plugin keine Werte.
 
 ## Selbst bauen
 

@@ -10,6 +10,9 @@ Only what changed for users – beta-to-beta back-and-forth is left out.
   „MIDI2DMX (Der-Tino)“, the files are `MIDI2DMX.clap` / `MIDI2DMX.vst3`. The plugin IDs stay the
   same, so REAPER projects keep loading it. **Delete the old `DMX Bridge.clap` / `.vst3`** – the
   same plugin twice confuses the host.
+- **Fades with poly aftertouch instead of CC lanes:** hold one note and draw its curve in the
+  *Poly Aftertouch* lane – works on every slot and moves with the note. MIDI CCs no longer set
+  values (only All Notes Off on stop counts). New switch *Settings → Listen for aftertouch*.
 - **Tidier download:** the plugins and a short `README.txt` at the top, every licence text in
   `licenses/`. No more empty leftover `DMX Bridge.vst3` from the build cache.
 - **Config folder** is now `Documents/Der-Tino/MIDI2DMX` (room for more Tino plugins). The old

@@ -1665,7 +1665,6 @@ fn last_midi_text(shared: &Shared, show: Option<&Show>, fmt: NoteFmt) -> String 
         shared::EV_NOTE_ON => "Note On",
         shared::EV_NOTE_OFF => "Note Off",
         shared::EV_PRESSURE => "Poly-AT",
-        shared::EV_CC => "CC",
         shared::EV_RELEASE => "All Notes Off",
         _ => "?",
     };
@@ -1693,11 +1692,7 @@ fn last_midi_text(shared: &Shared, show: Option<&Show>, fmt: NoteFmt) -> String 
             })
         })
         .unwrap_or_else(|| t("MIDI-Kanal nicht zugeordnet", "MIDI channel not mapped").into());
-    let what = if kind == shared::EV_CC {
-        format!("CC {n}")
-    } else {
-        format!("{} {}", t("Note", "note"), config::note_text(n, fmt))
-    };
+    let what = format!("{} {}", t("Note", "note"), config::note_text(n, fmt));
     tf!(
         "Letztes MIDI: {kind_s} · Kanal {} · {what} → {v}  ·  {dest}",
         "Last MIDI: {kind_s} · channel {} · {what} → {v}  ·  {dest}",
@@ -8080,15 +8075,19 @@ fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &
                         }
                     });
                     ui.end_row();
-                    ui.label("MIDI-CCs");
-                    ui.checkbox(&mut s.cc_input, t("als Werte annehmen (Fades)", "accept as values (fades)"));
+                    ui.label("Aftertouch");
+                    ui.checkbox(&mut s.aftertouch_input, t("Auf Aftertouch hören (Fades auf einer Note)", "Listen for aftertouch (fades on one note)"))
+                        .on_hover_text(t(
+                            "Poly Aftertouch ändert den Wert einer gehaltenen Note: im MIDI-Editor die Lane „Poly Aftertouch“ wählen und für die Note eine Kurve zeichnen.",
+                            "Poly aftertouch changes the value of a held note: pick the \"Poly Aftertouch\" lane in the MIDI editor and draw a curve for the note.",
+                        ));
                     ui.end_row();
                 });
                 if helped(ui.add(skin::Key::new(t("Alles auf Standard", "Reset all to default"))), "Setzt alle Einstellungen dieses Bereichs zurück (noch nicht gespeichert).", "Resets all settings of this section (not saved yet).").clicked() {
                     *ip_text = "255.255.255.255".into();
                     s.artnet_port = 6454;
                     s.refresh_hz = 40.0;
-                    s.cc_input = true;
+                    s.aftertouch_input = true;
                 }
                 ui.add_space(4.0);
                 hint(ui, t("Die IP des Art-Net-Nodes, nicht die deines Rechners. Broadcast erreicht alle Geräte, \

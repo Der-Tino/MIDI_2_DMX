@@ -227,9 +227,7 @@ impl Plugin for DmxBridge {
                     pressure,
                     ..
                 } => self.shared.pressure(channel, note, pressure),
-                NoteEvent::MidiCC {
-                    channel, cc, value, ..
-                } => self.shared.cc(channel, cc, value),
+                NoteEvent::MidiCC { channel, cc, .. } => self.shared.cc(channel, cc),
                 _ => {}
             }
         }

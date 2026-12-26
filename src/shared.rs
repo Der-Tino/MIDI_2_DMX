@@ -24,7 +24,6 @@ pub const MAX_BUFS: usize = 16;
 pub const EV_NOTE_ON: u32 = 1;
 pub const EV_NOTE_OFF: u32 = 2;
 pub const EV_PRESSURE: u32 = 3;
-pub const EV_CC: u32 = 4;
 pub const EV_RELEASE: u32 = 5;
 
 type Row<T> = [T; DMX_SIZE];
@@ -55,7 +54,8 @@ pub struct Shared {
     /// own notes from the patch, per MIDI channel and note: 0 = as the mapping says,
     /// 1 = drives nothing (its slot got another note), else 2 + (buffer << 9 | slot)
     note_remap: [[AtomicU32; BLOCK_SIZE]; 16],
-    pub cc_enabled: AtomicBool,
+    /// poly aftertouch changes a held note (fades on one note); off = ignored
+    pub aftertouch_enabled: AtomicBool,
 
     /// MIDI channel for groups (-1 = off) and one value per group (= note)
     pub group_ch: AtomicI32,
@@ -122,7 +122,7 @@ impl Default for Shared {
             buf_active: std::array::from_fn(|_| AtomicBool::new(false)),
             midi_map: std::array::from_fn(|_| AtomicI32::new(-1)),
             note_remap: std::array::from_fn(|_| std::array::from_fn(|_| AtomicU32::new(0))),
-            cc_enabled: AtomicBool::new(true),
+            aftertouch_enabled: AtomicBool::new(true),
             group_ch: AtomicI32::new(-1),
             group_vals: std::array::from_fn(|_| AtomicU8::new(0)),
             has_link: std::array::from_fn(|_| row(|| AtomicBool::new(false))),
@@ -270,23 +270,19 @@ impl Shared {
 
     /// Poly-Aftertouch: Wert einer gehaltenen Note live ändern
     pub fn pressure(&self, ch: u8, n: u8, pressure: f32) {
+        if !self.aftertouch_enabled.load(Relaxed) {
+            return;
+        }
         let v = to_dmx(pressure);
         self.set(ch, n, v);
         self.log(EV_PRESSURE, ch, n, v);
     }
 
-    pub fn cc(&self, ch: u8, cc: u8, value: f32) {
-        match cc {
-            // All Sound Off / All Notes Off (kommt z. B. beim Stop)
-            120 | 123 => self.release_channel(ch),
-            // übrige Channel-Mode-Messages ignorieren
-            121..=127 => {}
-            _ if self.cc_enabled.load(Relaxed) => {
-                let v = to_dmx(value);
-                self.set(ch, cc, v);
-                self.log(EV_CC, ch, cc, v);
-            }
-            _ => {}
+    /// CCs carry no values (fades are poly aftertouch); only All Sound Off / All Notes Off
+    /// count – REAPER sends them on stop, and every slot goes back to its rest value
+    pub fn cc(&self, ch: u8, cc: u8) {
+        if cc == 120 || cc == 123 {
+            self.release_channel(ch);
         }
     }
 
@@ -565,7 +561,7 @@ impl Shared {
                 }
             }
         }
-        self.cc_enabled.store(show.cc_input, Relaxed);
+        self.aftertouch_enabled.store(show.aftertouch_input, Relaxed);
 
         // own notes from the patch: the note goes to its slot; the slot's usual note drives nothing
         for row in &self.note_remap {
@@ -663,11 +659,21 @@ mod tests {
         // velocity 0 counts as note off
         sh.note_on(0, 1, 0.0);
         assert_eq!(sh.raw_value(b, 1), show.slot_info(0, 1).0);
-        // CC n sets the slot of note n
-        sh.cc(0, 2, 1.0);
+        // a CC carries no value: CC 2 leaves slot 2 alone
+        let before = sh.raw_value(b, 2);
+        sh.cc(0, 2);
+        assert_eq!(sh.raw_value(b, 2), before);
+        // poly aftertouch changes a held note (a fade on one note) …
+        sh.note_on(0, 2, 0.5);
+        sh.pressure(0, 2, 1.0);
         assert_eq!(sh.raw_value(b, 2), 255);
+        // … unless switched off
+        sh.aftertouch_enabled.store(false, Relaxed);
+        sh.pressure(0, 2, 0.0);
+        assert_eq!(sh.raw_value(b, 2), 255);
+        sh.aftertouch_enabled.store(true, Relaxed);
         // All Notes Off (CC 123) sends the whole MIDI channel back to rest
-        sh.cc(0, 123, 0.0);
+        sh.cc(0, 123);
         assert_eq!(sh.raw_value(b, 2), show.slot_info(0, 2).0);
         let _ = std::fs::remove_dir_all(dir);
     }

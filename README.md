@@ -12,7 +12,7 @@
 Program your light show as MIDI notes in your DAW (built and tested for **Reaper**) – the
 plugin sends it straight out as **Art-Net**. No QLC+, no virtual MIDI cable, no background script.
 
-- Note = DMX channel, velocity = value, CC lanes for fades
+- Note = DMX channel, velocity = value, poly aftertouch for fades on one note
 - Built-in fixture library (~1800 fixtures) plus your own fixtures
 - Patch editor, live stage preview with colours and strobe
 - Output via **Art-Net, sACN (E1.31), OSC or OLA**, or a **USB DMX adapter** (Enttec DMX USB Pro
@@ -203,7 +203,7 @@ MIDI channel →  universe + block   (like the input blocks on an X32)
 Note 0–127   →  slot in the block  (note 0 = first channel of the block)
 Velocity     →  DMX value          (1–127 → 2–255, 127 = full)
 Note off     →  rest value         (from the fixture file, default 0)
-CC 0–119     →  same slot as the note, value is held → for fades
+Poly AT      →  changes the value of a held note → for fades
 ```
 
 Default mapping (changeable under *Settings*):
@@ -214,8 +214,11 @@ Default mapping (changeable under *Settings*):
 | 5–8          | 1        | 1–4   | 1–512    |
 | 9–16         | off      |       |          |
 
-**Fades:** draw a curve in a CC lane with the same number as the note (slots 0–119 of
-each block). Poly aftertouch changes a held note. The latest event wins.
+**Fades:** hold one note over the fade and draw its curve in REAPER's MIDI editor: pick the
+*Poly Aftertouch* lane and draw for that note. The value follows the curve while the note is held
+(0–127 → 0–255), note off sends it back to rest. Works on every slot, the curve belongs to the note.
+Can be switched off in *Settings → Listen for aftertouch*. MIDI CCs carry no values (only All Notes
+Off on stop counts).
 
 ## The tabs
 
@@ -270,7 +273,7 @@ Der-Tino/MIDI2DMX/
 artnet_ip   = 192.168.0.50     # IP of your Art-Net node (255.255.255.255 = broadcast)
 artnet_port = 6454
 refresh_hz  = 40
-cc_input    = on
+aftertouch  = on               # poly aftertouch changes a held note (fades)
 midi1       = 0 1              # MIDI channel 1 → universe 0, block 1 (DMX 1–128)
 midi2       = 0 2
 midi3       = off

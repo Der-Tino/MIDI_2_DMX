@@ -499,7 +499,7 @@ pub struct Show {
     pub sacn_priority: u8,
     /// frames per second for Open DMX adapters (cheap clones may flicker at high rates)
     pub open_dmx_hz: u32,
-    pub cc_input: bool,
+    pub aftertouch_input: bool,
     pub midi: [Option<MidiTarget>; 16],
     /// Ausgänge je Universum (leer = alles per Art-Net an artnet_ip)
     pub outputs: Vec<OutputCfg>,
@@ -702,7 +702,7 @@ pub struct Settings {
     pub refresh_hz: f32,
     pub sacn_priority: u8,
     pub open_dmx_hz: u32,
-    pub cc_input: bool,
+    pub aftertouch_input: bool,
     pub midi: [Option<MidiTarget>; 16],
     pub outputs: Vec<OutputCfg>,
     /// MIDI channel (0-based) for groups, None = off
@@ -857,7 +857,7 @@ impl Show {
             refresh_hz: self.refresh_hz,
             sacn_priority: self.sacn_priority,
             open_dmx_hz: self.open_dmx_hz,
-            cc_input: self.cc_input,
+            aftertouch_input: self.aftertouch_input,
             midi: self.midi,
             outputs: self.outputs.clone(),
             group_channel: self.group_channel,
@@ -974,7 +974,7 @@ impl Show {
             refresh_hz: 40.0,
             sacn_priority: 100,
             open_dmx_hz: 30,
-            cc_input: true,
+            aftertouch_input: true,
             midi: default_midi_map(),
             outputs: Vec::new(),
             group_channel: None,
@@ -1736,8 +1736,10 @@ fn parse_config(show: &mut Show, text: &str) {
                 Ok(hz) if hz.is_finite() => show.refresh_hz = hz.clamp(1.0, 44.0),
                 _ => show.msg(Level::Error, tf!("config.txt Zeile {ln}: ungültige Rate '{v}'", "config.txt line {ln}: invalid rate '{v}'")),
             },
-            "cc_eingang" | "cc_input" => match parse_bool(v) {
-                Some(b) => show.cc_input = b,
+            // CCs carry no values any more – ignore the old line
+            "cc_eingang" | "cc_input" => {}
+            "aftertouch" => match parse_bool(v) {
+                Some(b) => show.aftertouch_input = b,
                 None => show.msg(Level::Error, tf!("config.txt Zeile {ln}: 'an' oder 'aus' erwartet", "config.txt line {ln}: expected 'on' or 'off'")),
             },
             // the old group channel is gone – ignore the line of older config files
@@ -2582,13 +2584,13 @@ pub fn write_config(dir: &Path, s: &Settings) -> Result<(), String> {
     ));
     out.push_str(&format!("open_dmx_hz = {}\n\n", s.open_dmx_hz));
     out.push_str(t(
-        "# MIDI-CCs als Werte annehmen (CC-Nummer = Slot wie die Note)\n",
-        "# Accept MIDI CCs as values (CC number = slot, like the note)\n",
+        "# Poly Aftertouch ändert den Wert einer gehaltenen Note (Fades auf einer Note)\n",
+        "# Poly aftertouch changes the value of a held note (fades on one note)\n",
     ));
     out.push_str(&format!(
         "{} = {}\n\n",
-        t("cc_eingang", "cc_input"),
-        if s.cc_input { t("an", "on") } else { t("aus", "off") }
+        "aftertouch",
+        if s.aftertouch_input { t("an", "on") } else { t("aus", "off") }
     ));
     out.push_str(t(
         "# MIDI-Kanal → Universum + Block (1 = DMX 1–128, 2 = 129–256, 3 = 257–384, 4 = 385–512)\n",

@@ -10,9 +10,8 @@ artnet_port = 6454
 # Refresh rate per universe in Hz (1–44). Changes are sent immediately as well.
 refresh_hz = 40
 
-# Accept MIDI CCs as values: CC number = slot (like the note), value 0–127 → 0–255.
-# Handy for fades drawn in CC lanes.
-cc_input = on
+# Poly aftertouch changes the value of a held note: fades drawn on one note.
+aftertouch = on
 
 # MIDI channel → universe + block (like the input blocks on an X32)
 #   block 1 = DMX   1–128   block 2 = DMX 129–256
