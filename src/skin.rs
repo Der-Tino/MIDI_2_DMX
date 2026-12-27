@@ -164,66 +164,77 @@ fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
     Color32::from_rgba_unmultiplied(f(a.r(), b.r()), f(a.g(), b.g()), f(a.b(), b.b()), f(a.a(), b.a()))
 }
 
-/// A bundled picture as a texture, made once and kept
-fn sprite(ctx: &egui::Context, name: &'static str, bytes: &'static [u8]) -> egui::TextureHandle {
-    let id = egui::Id::new(("sprite", name));
-    if let Some(t) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
-        return t;
-    }
-    let img = crate::editor::decode_png(bytes).unwrap_or_else(|| egui::ColorImage::new([1, 1], Color32::TRANSPARENT));
-    let t = ctx.load_texture(name, img, egui::TextureOptions::LINEAR);
-    ctx.data_mut(|d| d.insert_temp(id, t.clone()));
-    t
-}
-
-/// Draw a picture stretched like a 9-slice: the corners keep their size, edges and middle stretch.
-/// The key pictures are 48 × 32 px with 12 px corners, made for twice the point size.
-fn nine(p: &egui::Painter, tex: egui::TextureId, rect: Rect, tint: Color32, flip: bool) {
-    let (tw, th, tm) = (48.0_f32, 32.0_f32, 12.0_f32);
-    let m = (tm / 2.0).min(rect.width() / 2.0).min(rect.height() / 2.0);
-    let xs = [rect.left(), rect.left() + m, rect.right() - m, rect.right()];
-    let ys = [rect.top(), rect.top() + m, rect.bottom() - m, rect.bottom()];
-    let us = [0.0, tm / tw, 1.0 - tm / tw, 1.0];
-    let vs = [0.0, tm / th, 1.0 - tm / th, 1.0];
-    for j in 0..3 {
-        for i in 0..3 {
-            let r = Rect::from_min_max(Pos2::new(xs[i], ys[j]), Pos2::new(xs[i + 1], ys[j + 1]));
-            if r.width() <= 0.0 || r.height() <= 0.0 {
-                continue;
-            }
-            let (v0, v1) = if flip { (1.0 - vs[j], 1.0 - vs[j + 1]) } else { (vs[j], vs[j + 1]) };
-            let uv = Rect { min: Pos2::new(us[i], v0), max: Pos2::new(us[i + 1], v1) };
-            p.image(tex, r, uv, tint);
+/// Points around a rounded rectangle (clockwise from the top-left corner)
+fn rounded_poly(r: Rect, rad: f32) -> Vec<Pos2> {
+    let rad = rad.min(r.width() / 2.0).min(r.height() / 2.0).max(0.0);
+    let corners = [
+        (Pos2::new(r.left() + rad, r.top() + rad), std::f32::consts::PI),
+        (Pos2::new(r.right() - rad, r.top() + rad), 1.5 * std::f32::consts::PI),
+        (Pos2::new(r.right() - rad, r.bottom() - rad), 0.0),
+        (Pos2::new(r.left() + rad, r.bottom() - rad), 0.5 * std::f32::consts::PI),
+    ];
+    let mut pts = Vec::with_capacity(4 * 7);
+    for (c, a0) in corners {
+        for k in 0..7 {
+            let a = a0 + k as f32 / 6.0 * std::f32::consts::FRAC_PI_2;
+            pts.push(Pos2::new(c.x + rad * a.cos(), c.y + rad * a.sin()));
         }
     }
+    pts
 }
 
-/// A key: body and sheen from pictures (soft gradients scale cleanly), the rim drawn as crisp
-/// vector lines on top – a picture of a 1-pixel edge blurs and steps when it is stretched
+/// Fill a rounded rectangle with a colour that depends on the place (fan from the middle)
+fn shaded(p: &egui::Painter, r: Rect, rad: f32, col: impl Fn(f32, f32) -> Color32) {
+    let at = |q: Pos2| col((q.x - r.left()) / r.width().max(1.0), (q.y - r.top()) / r.height().max(1.0));
+    let mut m = epaint::Mesh::default();
+    let c = r.center();
+    m.colored_vertex(c, at(c));
+    let pts = rounded_poly(r, rad);
+    for q in &pts {
+        m.colored_vertex(*q, at(*q));
+    }
+    let n = pts.len() as u32;
+    for i in 0..n {
+        m.add_triangle(0, 1 + i, 1 + (i + 1) % n);
+    }
+    p.add(egui::Shape::mesh(m));
+}
+
+/// Corner radius of every key – fill, light, sheen and rim all use this one shape
+pub const KEY_RADIUS: f32 = 5.0;
+
+/// A key, drawn from one shape: the fill (crisp, antialiased), light from the top left across the
+/// face, a soft sheen in the upper left, and the rim on top. All layers share the same corner.
 pub fn key_face(painter: &egui::Painter, rect: Rect, base: Color32, pressed: bool) {
-    let ctx = painter.ctx();
-    let body = sprite(ctx, "key_body", include_bytes!("../assets/key_body.png"));
-    let gloss = sprite(ctx, "key_gloss", include_bytes!("../assets/key_gloss.png"));
+    let r = KEY_RADIUS.min(rect.height() / 2.0);
     if !pressed {
-        painter.rect_filled(rect.translate(egui::vec2(0.0, 1.5)), 5.0, Color32::from_black_alpha(60));
+        painter.rect_filled(rect.translate(egui::vec2(0.0, 1.5)), r, Color32::from_black_alpha(60));
     }
-    // the body picture is grey shading: tinted a bit brighter than the key colour, its middle
-    // lands on that colour
-    let tint = mix(base, Color32::WHITE, 0.18);
-    nine(painter, body.id(), rect, tint, pressed);
+    painter.rect_filled(rect, r, base);
+    // light across the face – inside the rim, so the edge of the mesh hides under the outline
+    let face = rect.shrink(1.0);
+    let fr = r - 1.0;
+    let lit = mix(base, Color32::WHITE, 0.16);
+    let dim = mix(base, Color32::BLACK, 0.18);
+    shaded(painter, face, fr, |tx, ty| {
+        let t = (0.7 * ty + 0.3 * tx).clamp(0.0, 1.0);
+        let t = if pressed { 1.0 - t } else { t };
+        mix(lit, dim, t)
+    });
     if !pressed {
-        nine(painter, gloss.id(), rect, Color32::WHITE, false);
+        // a soft sheen in the upper left, gone toward the middle
+        shaded(painter, face, fr, |tx, ty| {
+            let a = (1.0 - (0.8 * ty + 0.35 * tx) / 0.6).max(0.0) * 0.10;
+            Color32::from_white_alpha((a * 255.0) as u8)
+        });
     }
-    // rim: dark outline, light bevel along the top and left, shade along the bottom and right
-    // (light from the top left) – radius matches the corner of the body picture
-    let r = 5.0_f32.min(rect.height() / 2.0);
+    // rim: light bevel along the top and left, shade along the bottom and right, dark outline
     let clip = painter.clip_rect();
     let top = Rect::from_min_max(rect.min, egui::pos2(rect.max.x, rect.center().y));
     let bottom = Rect::from_min_max(egui::pos2(rect.min.x, rect.center().y), rect.max);
-    let inner = rect.shrink(1.0);
     let (hi, lo) = if pressed { (Color32::from_black_alpha(45), Color32::from_white_alpha(14)) } else { (Color32::from_white_alpha(42), Color32::from_black_alpha(55)) };
-    painter.with_clip_rect(clip.intersect(top)).rect_stroke(inner, r - 1.0, Stroke::new(1.0, hi), egui::StrokeKind::Inside);
-    painter.with_clip_rect(clip.intersect(bottom)).rect_stroke(inner, r - 1.0, Stroke::new(1.0, lo), egui::StrokeKind::Inside);
+    painter.with_clip_rect(clip.intersect(top)).rect_stroke(face, fr, Stroke::new(1.0, hi), egui::StrokeKind::Inside);
+    painter.with_clip_rect(clip.intersect(bottom)).rect_stroke(face, fr, Stroke::new(1.0, lo), egui::StrokeKind::Inside);
     painter.rect_stroke(rect, r, Stroke::new(1.0, KEY_EDGE), egui::StrokeKind::Inside);
 }
 
@@ -420,7 +431,7 @@ pub fn segmented<T: PartialEq + Copy>(ui: &mut egui::Ui, value: &mut T, options:
             // the lit segment: the same key in amber, cut out of the whole shape
             key_face(&clip, rect, KEY_LIT, true);
         } else if resp.hovered() {
-            clip.rect_filled(rect.shrink(1.5), 5.0, Color32::from_white_alpha(16));
+            clip.rect_filled(rect.shrink(1.5), KEY_RADIUS - 1.5, Color32::from_white_alpha(16));
         }
         if i > 0 {
             // the shared bar: a dark groove with a light edge
