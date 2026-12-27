@@ -177,7 +177,6 @@ struct UiState {
     draft_t: f64,
     draft_restored: bool,
     /// skin whose colours are set in egui right now
-    skin_applied: bool,
     /// MIDI lamp: event count seen last frame, and when the last new event came
     midi_seen: u32,
     midi_flash: f64,
@@ -304,10 +303,12 @@ pub fn create(params: Arc<BridgeParams>, shared: Arc<Shared>) -> Option<Box<dyn 
                 // the scope starts at 4 channels per division: you see at once what the trace does
                 st.mon_zoom = 4;
             }
-            // colours and edges of the chosen skin (readable on a dark stage in every skin)
-            if !st.skin_applied {
+            // the look is a property of the egui context, and the host makes a new context each
+            // time the window opens – so remember "applied" in the context, not in our state
+            let applied = egui::Id::new("skin_applied");
+            if !ctx.data(|d| d.get_temp::<bool>(applied).unwrap_or(false)) {
                 skin::apply(ctx);
-                st.skin_applied = true;
+                ctx.data_mut(|d| d.insert_temp(applied, true));
             }
 
             // packet rate instead of a counter
@@ -729,13 +730,13 @@ fn velocity_for(dmx: u8) -> u8 {
 fn freq_drag(ui: &mut egui::Ui, hz: &mut f32, bpm: bool) -> egui::Response {
     if bpm {
         let mut v = *hz * 60.0;
-        let r = skin::keyed(ui, |ui| ui.add(egui::DragValue::new(&mut v).range(6.0..=6000.0).speed(1.0).suffix(" BPM")));
+        let r = skin::field(ui, |ui| ui.add(egui::DragValue::new(&mut v).range(6.0..=6000.0).speed(1.0).suffix(" BPM")));
         if r.changed() {
             *hz = v / 60.0;
         }
         r
     } else {
-        skin::keyed(ui, |ui| ui.add(egui::DragValue::new(hz).range(0.1..=100.0).speed(0.1).suffix(" Hz")))
+        skin::field(ui, |ui| ui.add(egui::DragValue::new(hz).range(0.1..=100.0).speed(0.1).suffix(" Hz")))
     }
 }
 
@@ -2545,7 +2546,7 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, out
                             let sel = shown_key == Some((s.ip, s.universe));
                             let col = if s.active() { ui.visuals().text_color() } else { Color32::from_gray(110) };
                             if ui
-                                .selectable_label(sel, RichText::new(crate::monitor::universe_label(s.universe)).color(col))
+                                .add(skin::Key::new(RichText::new(crate::monitor::universe_label(s.universe)).color(col)).selected(sel).small())
                                 .on_hover_text(crate::monitor::universe_detail(s.universe))
                                 .clicked()
                             {
@@ -2587,7 +2588,7 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, out
                         for s in &internal {
                             let sel = shown_key == Some((s.ip, s.universe));
                             if ui
-                                .selectable_label(sel, crate::monitor::universe_label(s.universe))
+                                .add(skin::Key::new(crate::monitor::universe_label(s.universe)).selected(sel).small())
                                 .on_hover_text(crate::monitor::universe_detail(s.universe))
                                 .clicked()
                             {
@@ -4463,10 +4464,12 @@ fn fader_block(
     let ti = show.type_info(&f.type_id);
     let maker_txt = ti.map_or_else(String::new, |ti| brand_model(ti).0);
     let own_maker = ti.is_some_and(|ti| ti.ft.maker.is_empty());
-    let mode_txt = if ti.is_some_and(|ti| ti.ft.modes.len() > 1) {
-        f.mode_name.clone()
+    // short like in the patch ("8 ch"); the full mode name ("8 Channels (605, 606 …)") on hover
+    let mode_txt = tf!("{} K.", "{} ch", f.channels.len());
+    let mode_full = if ti.is_some_and(|ti| ti.ft.modes.len() > 1) {
+        tf!("{} · {} Kanäle", "{} · {} channels", f.mode_name, f.channels.len())
     } else {
-        tf!("{} K.", "{} ch", f.channels.len())
+        tf!("{} Kanäle", "{} channels", f.channels.len())
     };
     let cols: [String; 6] = [
         device_display_name(&f.name, ti),
@@ -4518,7 +4521,7 @@ fn fader_block(
                     let lcd = (k == 3 || k == 4) && !dev_test && !dev_ovr;
                     let lbl = if lcd { RichText::new(txt.as_str()).strong().color(skin::AMBER) } else { rt };
                     let resp = ui.add(egui::Label::new(lbl).sense(egui::Sense::click()));
-                    if resp.on_hover_text(txt.as_str()).clicked() {
+                    if resp.on_hover_text(if k == 2 { mode_full.as_str() } else { txt.as_str() }).clicked() {
                         toggle = true;
                     }
                 });
@@ -5145,7 +5148,7 @@ fn patch_files(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &S
                 st.draft_restored = false;
             }
             // everything else about the patch file sits behind ⋯
-            ui.menu_button(t("⋯ Patch-Datei", "⋯ Patch file"), |ui| {
+            skin::keyed(ui, |ui| ui.menu_button(t("⋯ Patch-Datei", "⋯ Patch file"), |ui| {
                 ui.set_min_width(240.0);
             ui.add(
                 egui::TextEdit::singleline(&mut st.patch_new_name)
@@ -5252,7 +5255,7 @@ fn patch_files(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &S
                     st.qlc_win = true;
                     ui.close_menu();
                 }
-            });
+            }));
         });
         hint(ui, t("Welcher Patch aktiv ist, speichert jede Plugin-Instanz im DAW-Projekt.", "Each plugin instance remembers its active patch in the DAW project."));
     });
@@ -5349,7 +5352,7 @@ fn instance_editor(ui: &mut egui::Ui, show: &Show, e: &mut PatchEntry, id: usize
                 }
                 match addr_of(e, k) {
                     Some(mut a) => {
-                        if skin::keyed(ui, |ui| ui.add(egui::DragValue::new(&mut a).range(1..=config::DMX_SIZE as u16))).changed() {
+                        if skin::field(ui, |ui| ui.add(egui::DragValue::new(&mut a).range(1..=config::DMX_SIZE as u16))).changed() {
                             e.addresses[k] = Some(a);
                         }
                     }
@@ -5465,7 +5468,7 @@ fn channel_matrix(ui: &mut egui::Ui, show: &Show, e: &mut PatchEntry, fmt: NoteF
                                 if own.is_some() {
                                     tint_widgets(ui, YELLOW);
                                 }
-                                skin::keyed(ui, |ui| ui.add(egui::DragValue::new(&mut c1).range(1..=16).prefix("MIDI "))).on_hover_text(t("MIDI-Kanal", "MIDI channel")).changed()
+                                skin::field(ui, |ui| ui.add(egui::DragValue::new(&mut c1).range(1..=16).prefix("MIDI "))).on_hover_text(t("MIDI-Kanal", "MIDI channel")).changed()
                             })
                             .inner;
                         let b2 = ui
@@ -5473,7 +5476,7 @@ fn channel_matrix(ui: &mut egui::Ui, show: &Show, e: &mut PatchEntry, fmt: NoteF
                                 if own.is_some() {
                                     tint_widgets(ui, YELLOW);
                                 }
-                                skin::keyed(ui, |ui| ui.add(egui::DragValue::new(&mut nn).range(0..=127))).on_hover_text(t("Note", "Note")).changed()
+                                skin::field(ui, |ui| ui.add(egui::DragValue::new(&mut nn).range(0..=127))).on_hover_text(t("Note", "Note")).changed()
                             })
                             .inner;
                         if a || b2 {
@@ -6238,15 +6241,15 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                         }
                     });
                     cell(ui, W[5], &mut |ui| {
-                        skin::keyed(ui, |ui| ui.add_sized([W[5] - 14.0, ui.spacing().interact_size.y], egui::DragValue::new(&mut e.universe).range(0..=config::MAX_UNIVERSE)))
+                        skin::field(ui, |ui| ui.add_sized([W[5] - 14.0, ui.spacing().interact_size.y], egui::DragValue::new(&mut e.universe).range(0..=config::MAX_UNIVERSE)))
                             .on_hover_text(t("Universum", "Universe"));
                     });
                     cell(ui, W[6], &mut |ui| {
-                        skin::keyed(ui, |ui| ui.add_sized([W[6] - 14.0, ui.spacing().interact_size.y], egui::DragValue::new(&mut e.address).range(1..=512)))
+                        skin::field(ui, |ui| ui.add_sized([W[6] - 14.0, ui.spacing().interact_size.y], egui::DragValue::new(&mut e.address).range(1..=512)))
                             .on_hover_text(t("Startadresse des ersten Geräts", "Start address of the first device"));
                     });
                     cell(ui, W[7], &mut |ui| {
-                        skin::keyed(ui, |ui| ui.add_sized([W[7] - 14.0, ui.spacing().interact_size.y], egui::DragValue::new(&mut e.count).range(1..=512)))
+                        skin::field(ui, |ui| ui.add_sized([W[7] - 14.0, ui.spacing().interact_size.y], egui::DragValue::new(&mut e.count).range(1..=512)))
                             .on_hover_text(t("Wie viele gleiche Geräte hintereinander", "How many identical devices in a row"));
                     });
                     let len = show.entry_channels(e);
@@ -7086,7 +7089,7 @@ fn fixtures_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiStat
                             }));
                         ui.add(egui::TextEdit::singleline(&mut ch.label).desired_width(170.0));
                         ui.label(t("Ruhewert", "Rest value"));
-                        skin::keyed(ui, |ui| ui.add(egui::DragValue::new(&mut ch.rest).range(0..=255)));
+                        skin::field(ui, |ui| ui.add(egui::DragValue::new(&mut ch.rest).range(0..=255)));
                         let caps_btn = format!(
                             "{} {} ({})",
                             if fx.open_caps[c] { "⏷" } else { "⏵" },
@@ -7282,9 +7285,9 @@ fn caps_editor(ui: &mut egui::Ui, ch: &mut FixtureChannel, bpm: bool) {
         for (k, cap) in ch.caps.iter_mut().enumerate() {
             ui.push_id(("cap", k), |ui| {
                 ui.horizontal(|ui| {
-                    skin::keyed(ui, |ui| ui.add(egui::DragValue::new(&mut cap.min).range(0..=255)));
+                    skin::field(ui, |ui| ui.add(egui::DragValue::new(&mut cap.min).range(0..=255)));
                     ui.label("–");
-                    skin::keyed(ui, |ui| ui.add(egui::DragValue::new(&mut cap.max).range(0..=255)));
+                    skin::field(ui, |ui| ui.add(egui::DragValue::new(&mut cap.max).range(0..=255)));
                 });
             });
             let mut idx = effect_index(&cap.effect);
@@ -7531,18 +7534,18 @@ fn library_detail(
     );
     ui.add_space(4.0);
     ui.label(t("Modus:", "Mode:"));
-    for (mi, m) in ft.modes.iter().enumerate() {
-        if ui
-            .selectable_label(
-                st.lib_mode == mi,
-                tf!("{} ({} Kanäle)", "{} ({} channels)", m.name, m.channels.len()),
-            )
-            .clicked()
-        {
-            st.lib_mode = mi;
-            st.lib_address = 0;
+    // the modes are a choice, not text: keys, the chosen one lit
+    ui.horizontal_wrapped(|ui| {
+        for (mi, m) in ft.modes.iter().enumerate() {
+            if ui
+                .add(skin::Key::new(tf!("{} ({} Kanäle)", "{} ({} channels)", m.name, m.channels.len())).selected(st.lib_mode == mi))
+                .clicked()
+            {
+                st.lib_mode = mi;
+                st.lib_address = 0;
+            }
         }
-    }
+    });
     let mode = &ft.modes[st.lib_mode.min(ft.modes.len() - 1)];
     let len = mode.channels.len() * st.lib_count.max(1);
     if st.lib_address == 0 {
@@ -7572,14 +7575,14 @@ fn library_detail(
         ui.end_row();
         ui.label(t("Startadresse", "Start address"));
         ui.horizontal(|ui| {
-            skin::keyed(ui, |ui| ui.add(egui::DragValue::new(&mut st.lib_address).range(1..=512)));
+            skin::field(ui, |ui| ui.add(egui::DragValue::new(&mut st.lib_address).range(1..=512)));
             if helped(ui.add(skin::Key::new(t("nächste freie", "next free"))), "Setzt die erste freie Adresse im Universum, an der das Gerät Platz hat.", "Sets the first free address in the universe where the device fits.").clicked() {
                 st.lib_address = show.next_free_address(&st.patch, st.lib_universe, len).unwrap_or(1);
             }
         });
         ui.end_row();
         ui.label(t("Anzahl", "Amount"));
-        skin::keyed(ui, |ui| ui.add(egui::DragValue::new(&mut st.lib_count).range(1..=512)));
+        skin::field(ui, |ui| ui.add(egui::DragValue::new(&mut st.lib_count).range(1..=512)));
         ui.end_row();
     });
 
@@ -7915,7 +7918,7 @@ fn outputs_section(ui: &mut egui::Ui, show: &Show, shared: &Arc<Shared>, st: &mu
             ui.horizontal(|ui| {
                 if any_sacn {
                     ui.label(t("sACN-Priorität", "sACN priority"));
-                    skin::keyed(ui, |ui| ui.add(egui::DragValue::new(&mut s.sacn_priority).range(0..=200))).on_hover_text(t(
+                    skin::field(ui, |ui| ui.add(egui::DragValue::new(&mut s.sacn_priority).range(0..=200))).on_hover_text(t(
                         "0–200, Standard 100. Sendet ein Hauspult mit höherer Priorität, übernimmt es – ohne Kabel umzustecken.",
                         "0–200, default 100. If a house desk sends with a higher priority, it takes over – no re-plugging.",
                     ));
@@ -7923,7 +7926,7 @@ fn outputs_section(ui: &mut egui::Ui, show: &Show, shared: &Arc<Shared>, st: &mu
                 }
                 if any_open {
                     ui.label(t("Open-DMX-Bildrate", "Open DMX frame rate"));
-                    skin::keyed(ui, |ui| ui.add(egui::DragValue::new(&mut s.open_dmx_hz).range(5..=44).suffix(" Hz"))).on_hover_text(t(
+                    skin::field(ui, |ui| ui.add(egui::DragValue::new(&mut s.open_dmx_hz).range(5..=44).suffix(" Hz"))).on_hover_text(t(
                         "Bilder pro Sekunde für Open-DMX-Adapter (Standard 30). Flackert ein billiger Klon, die Rate senken.",
                         "Frames per second for Open DMX adapters (default 30). If a cheap clone flickers, lower the rate.",
                     ));
@@ -8050,7 +8053,7 @@ fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &
                     }
                     ui.label("Port");
                     ui.horizontal(|ui| {
-                        skin::keyed(ui, |ui| ui.add(egui::DragValue::new(&mut s.artnet_port).range(1..=65535)));
+                        skin::field(ui, |ui| ui.add(egui::DragValue::new(&mut s.artnet_port).range(1..=65535)));
                         if ui
                             .add_enabled(s.artnet_port != 6454, skin::Key::new(t("Standard", "Default")))
                             .clicked()
@@ -8061,7 +8064,7 @@ fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &
                     ui.end_row();
                     ui.label(t("Wiederholrate", "Refresh rate"));
                     ui.horizontal(|ui| {
-                        skin::keyed(ui, |ui| ui.add(
+                        skin::field(ui, |ui| ui.add(
                             egui::DragValue::new(&mut s.refresh_hz)
                                 .range(1.0..=44.0)
                                 .speed(0.5)
@@ -8137,7 +8140,7 @@ fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &
                         moved = Some((ch, to));
                     }
                     if let Some(m) = s.midi[ch].as_mut() {
-                        skin::keyed(ui, |ui| ui.add(egui::DragValue::new(&mut m.universe).range(0..=config::MAX_UNIVERSE)));
+                        skin::field(ui, |ui| ui.add(egui::DragValue::new(&mut m.universe).range(0..=config::MAX_UNIVERSE)));
                         skin::keyed(ui, |ui| egui::ComboBox::from_id_salt(("blk", ch))
                             .selected_text(format!("{}", m.block + 1))
                             .width(40.0)

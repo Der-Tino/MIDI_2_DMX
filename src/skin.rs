@@ -220,8 +220,9 @@ pub fn key_shapes(rect: Rect, base: Color32, pressed: bool) -> Vec<egui::Shape> 
     // light across the face – inside the rim, so the edge of the mesh hides under the bevel
     let face = rect.shrink(1.0);
     let fr = r - 1.0;
-    let lit = mix(base, Color32::WHITE, 0.16);
-    let dim = mix(base, Color32::BLACK, 0.18);
+    // gentle light: small keys with fine text must stay calm, not shine
+    let lit = mix(base, Color32::WHITE, 0.08);
+    let dim = mix(base, Color32::BLACK, 0.12);
     out.push(shaded(face, fr, |tx, ty| {
         let t = (0.7 * ty + 0.3 * tx).clamp(0.0, 1.0);
         mix(lit, dim, if pressed { 1.0 - t } else { t })
@@ -229,14 +230,16 @@ pub fn key_shapes(rect: Rect, base: Color32, pressed: bool) -> Vec<egui::Shape> 
     if !pressed {
         // a soft sheen in the upper left, gone toward the middle
         out.push(shaded(face, fr, |tx, ty| {
-            let a = (1.0 - (0.8 * ty + 0.35 * tx) / 0.6).max(0.0) * 0.10;
-            Color32::from_white_alpha((a * 255.0) as u8)
+            // a grey sheen, not a white one
+            let a = (1.0 - (0.8 * ty + 0.35 * tx) / 0.6).max(0.0) * 0.06;
+            Color32::from_rgba_unmultiplied(200, 204, 210, (a * 255.0) as u8)
         }));
     }
     // bevel: light along the left and top, shade along the right and bottom (same corners)
     let pts = rounded_poly(face.shrink(0.5), (fr - 0.5).max(0.0));
     let q = pts.len() / 4; // points per corner: TL, TR, BR, BL
-    let (hi, lo) = if pressed { (Color32::from_black_alpha(45), Color32::from_white_alpha(14)) } else { (Color32::from_white_alpha(42), Color32::from_black_alpha(55)) };
+    // only a hint of an edge: a light line would glare, a dark one sinks into the dark panel
+    let (hi, lo) = if pressed { (Color32::from_black_alpha(30), Color32::from_white_alpha(8)) } else { (Color32::from_white_alpha(14), Color32::from_black_alpha(28)) };
     let mut light = vec![pts[4 * q - 1]];
     light.extend_from_slice(&pts[0..2 * q]);
     let mut shade = vec![pts[2 * q - 1]];
@@ -247,7 +250,31 @@ pub fn key_shapes(rect: Rect, base: Color32, pressed: bool) -> Vec<egui::Shape> 
     out
 }
 
-/// Give an egui widget (number field, drop-down) the key look: its own flat frame is switched
+/// A number field the user types or drags in: a dark input well like the text fields, so
+/// "type here" never looks like "press here"
+pub fn field<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    ui.scope(|ui| {
+        let well = ui.visuals().extreme_bg_color;
+        let w = &mut ui.visuals_mut().widgets;
+        for (v, edge) in [
+            (&mut w.inactive, Color32::from_gray(62)),
+            (&mut w.hovered, AMBER.gamma_multiply(0.7)),
+            (&mut w.active, AMBER),
+            (&mut w.open, AMBER),
+        ] {
+            v.bg_fill = well;
+            v.weak_bg_fill = well;
+            v.bg_stroke = Stroke::new(1.0, edge);
+            v.fg_stroke.color = Color32::from_rgb(0xF6, 0xF7, 0xF9);
+            v.corner_radius = egui::CornerRadius::same(3);
+            v.expansion = 0.0;
+        }
+        add(ui)
+    })
+    .inner
+}
+
+/// Give an egui widget (drop-down, menu) the key look: its own flat frame is switched
 /// off and a key is slid in behind it – same shape, light and rim as every other key
 pub fn keyed<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     let behind = ui.painter().add(egui::Shape::Noop);
@@ -393,7 +420,8 @@ impl egui::Widget for Key {
                 p.galley_with_override_text_color(pos, galley, col);
                 return resp;
             }
-            let pressed = resp.is_pointer_button_down_on() || self.selected;
+            // pressed shows on every key, lit ones too (they sink in like the others)
+            let pressed = resp.is_pointer_button_down_on() && ui.is_enabled();
             // bright text with a dark halo and a shadow – readable at a glance and from the side
             let mut text_col = Color32::from_rgb(0xF6, 0xF7, 0xF9);
             let mut shadow = Color32::from_black_alpha(255);
@@ -412,7 +440,7 @@ impl egui::Widget for Key {
                     text_col = Color32::from_gray(150);
                     shadow = Color32::from_black_alpha(150);
                 }
-                key_face(p, rect, base, pressed && !self.selected && enabled);
+                key_face(p, rect, base, pressed);
                 if self.selected && self.fill.is_none() {
                     // lit amber key: dark text, engraved (light line under it)
                     text_col = Color32::from_rgb(0x24, 0x12, 0x04);
@@ -427,7 +455,7 @@ impl egui::Widget for Key {
             if !enabled && !self.frame {
                 text_col = Color32::from_gray(120);
             }
-            let pos = pos + if pressed && self.frame && !self.selected { egui::vec2(0.0, 1.0) } else { egui::Vec2::ZERO };
+            let pos = pos + if pressed && self.frame { egui::vec2(0.0, 1.0) } else { egui::Vec2::ZERO };
             key_text(p, galley, pos, text_col, shadow);
         }
         resp
@@ -458,9 +486,13 @@ pub fn segmented<T: PartialEq + Copy>(ui: &mut egui::Ui, value: &mut T, options:
         let resp = ui.interact(seg, ui.id().with(("seg", i, rect.min.x as i32, rect.min.y as i32)), egui::Sense::click());
         let on = *value == *v;
         let clip = ui.painter().with_clip_rect(seg.intersect(ui.clip_rect()));
+        let down = resp.is_pointer_button_down_on();
         if on {
-            // the lit segment: the same key in amber, cut out of the whole shape
-            key_face(&clip, rect, KEY_LIT, true);
+            // the lit segment: the same key in amber, cut out of the whole shape (a touch
+            // darker while held, so a press shows here too)
+            key_face(&clip, rect, if down { mix(KEY_LIT, Color32::BLACK, 0.15) } else { KEY_LIT }, true);
+        } else if down {
+            key_face(&clip, rect, KEY, true);
         } else if resp.hovered() {
             clip.rect_filled(rect.shrink(1.5), KEY_RADIUS - 1.5, Color32::from_white_alpha(16));
         }
