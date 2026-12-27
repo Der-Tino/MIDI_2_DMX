@@ -729,13 +729,13 @@ fn velocity_for(dmx: u8) -> u8 {
 fn freq_drag(ui: &mut egui::Ui, hz: &mut f32, bpm: bool) -> egui::Response {
     if bpm {
         let mut v = *hz * 60.0;
-        let r = ui.add(egui::DragValue::new(&mut v).range(6.0..=6000.0).speed(1.0).suffix(" BPM"));
+        let r = skin::keyed(ui, |ui| ui.add(egui::DragValue::new(&mut v).range(6.0..=6000.0).speed(1.0).suffix(" BPM")));
         if r.changed() {
             *hz = v / 60.0;
         }
         r
     } else {
-        ui.add(egui::DragValue::new(hz).range(0.1..=100.0).speed(0.1).suffix(" Hz"))
+        skin::keyed(ui, |ui| ui.add(egui::DragValue::new(hz).range(0.1..=100.0).speed(0.1).suffix(" Hz")))
     }
 }
 
@@ -1209,13 +1209,13 @@ fn top_right_controls(ui: &mut egui::Ui, params: &BridgeParams, shared: &Shared,
 
     ui.add_space(8.0);
     let mut english = st.prefs.english;
-    egui::ComboBox::from_id_salt("lang")
+    skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("lang")
         .selected_text(if english { "EN" } else { "DE" })
         .width(50.0)
         .show_ui(ui, |ui| {
             ui.selectable_value(&mut english, true, "English");
             ui.selectable_value(&mut english, false, "Deutsch");
-        });
+        }));
     if english != st.prefs.english {
         st.prefs.english = english;
         i18n::set_english(english);
@@ -1227,14 +1227,14 @@ fn top_right_controls(ui: &mut egui::Ui, params: &BridgeParams, shared: &Shared,
     ui.add_space(8.0);
     ui.label(t("Größe", "Size"));
     let mut scale = st.prefs.scale;
-    egui::ComboBox::from_id_salt("scale")
+    skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("scale")
         .selected_text(format!("{:.0} %", scale * 100.0))
         .width(70.0)
         .show_ui(ui, |ui| {
             for s in UI_SCALES {
                 ui.selectable_value(&mut scale, s, format!("{:.0} %", s * 100.0));
             }
-        });
+        }));
     if scale != st.prefs.scale {
         st.prefs.scale = scale;
         save_prefs(params, st);
@@ -1806,14 +1806,14 @@ fn live_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, output
             skin::switch(ui, &mut stage_view, &[(false, t("Liste", "List")), (true, t("Bühne", "Stage"))]);
             ui.add_space(10.0);
             ui.label(RichText::new(t("Info unter den Kacheln:", "Info below tiles:")).small());
-            egui::ComboBox::from_id_salt("tileinfo")
+            skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("tileinfo")
                 .selected_text(tile_info_label(tile))
                 .width(110.0)
                 .show_ui(ui, |ui| {
                     for ti in [TileInfo::Nothing, TileInfo::Address, TileInfo::Dimmer, TileInfo::Midi] {
                         ui.selectable_value(&mut tile, ti, tile_info_label(ti));
                     }
-                });
+                }));
         });
         ui.add_space(4.0);
         egui::Frame::NONE.fill(STAGE_BG).corner_radius(6.0).inner_margin(8.0).show(ui, |ui| {
@@ -4913,7 +4913,7 @@ fn groups_window(ctx: &egui::Context, st: &mut UiState) {
                         rename = Some((g.clone(), name.trim().to_string()));
                     }
                     let mut sel = *p;
-                    egui::ComboBox::from_id_salt(("grpmgrstage", k))
+                    skin::keyed(ui, |ui| egui::ComboBox::from_id_salt(("grpmgrstage", k))
                         .selected_text(if sel == 0 { "–".to_string() } else { config::stage_label(sel).to_string() })
                         .width(130.0)
                         .show_ui(ui, |ui| {
@@ -4921,7 +4921,7 @@ fn groups_window(ctx: &egui::Context, st: &mut UiState) {
                             for q in 1..=9u8 {
                                 ui.selectable_value(&mut sel, q, config::stage_label(q));
                             }
-                        });
+                        }));
                     if sel != *p {
                         place = Some((g.clone(), sel));
                         // a group still named after its place follows the new place
@@ -5077,7 +5077,7 @@ fn patch_files(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &S
             ui.label(RichText::new(t("Patch:", "Patch:")).strong());
             let mut pick: Option<String> = None;
             let r = ui.add_enabled_ui(!dirty, |ui| {
-                egui::ComboBox::from_id_salt("patchsel")
+                skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("patchsel")
                     .selected_text(patch_display_name(&active))
                     .width(240.0)
                     .show_ui(ui, |ui| {
@@ -5089,7 +5089,7 @@ fn patch_files(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &S
                                 pick = Some(n.clone());
                             }
                         }
-                    });
+                    }));
             });
             if dirty {
                 let _ = r.response.on_hover_text(t(
@@ -5349,7 +5349,7 @@ fn instance_editor(ui: &mut egui::Ui, show: &Show, e: &mut PatchEntry, id: usize
                 }
                 match addr_of(e, k) {
                     Some(mut a) => {
-                        if ui.add(egui::DragValue::new(&mut a).range(1..=config::DMX_SIZE as u16)).changed() {
+                        if skin::keyed(ui, |ui| ui.add(egui::DragValue::new(&mut a).range(1..=config::DMX_SIZE as u16))).changed() {
                             e.addresses[k] = Some(a);
                         }
                     }
@@ -5465,7 +5465,7 @@ fn channel_matrix(ui: &mut egui::Ui, show: &Show, e: &mut PatchEntry, fmt: NoteF
                                 if own.is_some() {
                                     tint_widgets(ui, YELLOW);
                                 }
-                                ui.add(egui::DragValue::new(&mut c1).range(1..=16).prefix("MIDI ")).on_hover_text(t("MIDI-Kanal", "MIDI channel")).changed()
+                                skin::keyed(ui, |ui| ui.add(egui::DragValue::new(&mut c1).range(1..=16).prefix("MIDI "))).on_hover_text(t("MIDI-Kanal", "MIDI channel")).changed()
                             })
                             .inner;
                         let b2 = ui
@@ -5473,7 +5473,7 @@ fn channel_matrix(ui: &mut egui::Ui, show: &Show, e: &mut PatchEntry, fmt: NoteF
                                 if own.is_some() {
                                     tint_widgets(ui, YELLOW);
                                 }
-                                ui.add(egui::DragValue::new(&mut nn).range(0..=127)).on_hover_text(t("Note", "Note")).changed()
+                                skin::keyed(ui, |ui| ui.add(egui::DragValue::new(&mut nn).range(0..=127))).on_hover_text(t("Note", "Note")).changed()
                             })
                             .inner;
                         if a || b2 {
@@ -5870,7 +5870,7 @@ fn qlc_import_ui(
              Scenes and chasers don't exist here – the show lives as MIDI in the DAW."));
     ui.horizontal_wrapped(|ui| {
         ui.label(t("QLC+-Projekt (.qxw):", "QLC+ project (.qxw):"));
-        egui::ComboBox::from_id_salt("qlcfound")
+        skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("qlcfound")
             .selected_text(
                 std::path::Path::new(&st.qlc_path)
                     .file_name()
@@ -5888,7 +5888,7 @@ fn qlc_import_ui(
                         st.qlc_path = txt;
                     }
                 }
-            });
+            }));
         if ui.add(skin::Key::new(t("Neu suchen", "Search again"))).clicked() {
             st.qlc_scanned = false;
         }
@@ -6163,7 +6163,7 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                     // group: pick one of the groups, or make a new one in the group manager
                     cell(ui, W[2], &mut |ui| {
                         let cur = e.group.trim().to_string();
-                        egui::ComboBox::from_id_salt(("grpsel", i))
+                        skin::keyed(ui, |ui| egui::ComboBox::from_id_salt(("grpsel", i))
                             .selected_text(if cur.is_empty() { RichText::new("–").weak() } else { RichText::new(cur.as_str()) })
                             .width(W[2] - 10.0)
                             .show_ui(ui, |ui| {
@@ -6179,7 +6179,7 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                                 if ui.selectable_label(false, t("+ Neue Gruppe …", "+ New group …")).clicked() {
                                     group_new_for = Some(i);
                                 }
-                            })
+                            }))
                             .response
                             .on_hover_text(t("Gruppe zum Sortieren und für die Bühnenansicht", "Group for sorting and the stage view"));
                     });
@@ -6211,7 +6211,7 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                             let cur_label = cur_mode
                                 .map(|m| tf!("{} K.", "{} ch", m.channels.len()))
                                 .unwrap_or_else(|| "?".into());
-                            egui::ComboBox::from_id_salt(("mode", i))
+                            skin::keyed(ui, |ui| egui::ComboBox::from_id_salt(("mode", i))
                                 .selected_text(cur_label)
                                 .width(W[4] - 8.0)
                                 .show_ui(ui, |ui| {
@@ -6226,7 +6226,7 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                                             e.mode = Some(m.name.clone());
                                         }
                                     }
-                                });
+                                }));
                         }
                         None => {
                             let n = show.entry_channels(e);
@@ -6238,15 +6238,15 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                         }
                     });
                     cell(ui, W[5], &mut |ui| {
-                        ui.add_sized([W[5] - 14.0, ui.spacing().interact_size.y], egui::DragValue::new(&mut e.universe).range(0..=config::MAX_UNIVERSE))
+                        skin::keyed(ui, |ui| ui.add_sized([W[5] - 14.0, ui.spacing().interact_size.y], egui::DragValue::new(&mut e.universe).range(0..=config::MAX_UNIVERSE)))
                             .on_hover_text(t("Universum", "Universe"));
                     });
                     cell(ui, W[6], &mut |ui| {
-                        ui.add_sized([W[6] - 14.0, ui.spacing().interact_size.y], egui::DragValue::new(&mut e.address).range(1..=512))
+                        skin::keyed(ui, |ui| ui.add_sized([W[6] - 14.0, ui.spacing().interact_size.y], egui::DragValue::new(&mut e.address).range(1..=512)))
                             .on_hover_text(t("Startadresse des ersten Geräts", "Start address of the first device"));
                     });
                     cell(ui, W[7], &mut |ui| {
-                        ui.add_sized([W[7] - 14.0, ui.spacing().interact_size.y], egui::DragValue::new(&mut e.count).range(1..=512))
+                        skin::keyed(ui, |ui| ui.add_sized([W[7] - 14.0, ui.spacing().interact_size.y], egui::DragValue::new(&mut e.count).range(1..=512)))
                             .on_hover_text(t("Wie viele gleiche Geräte hintereinander", "How many identical devices in a row"));
                     });
                     let len = show.entry_channels(e);
@@ -6710,7 +6710,7 @@ fn fixtures_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiStat
             let mut picked: Option<String> = None;
             let q = st.fx_query.trim().to_lowercase();
             let r = ui.add_enabled_ui(!fx_dirty, |ui| {
-            egui::ComboBox::from_id_salt("fxsel")
+            skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("fxsel")
                 .selected_text(sel_label)
                 .width(300.0)
                 .height(420.0)
@@ -6745,7 +6745,7 @@ fn fixtures_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiStat
                             picked = Some(ti.ft.id.clone());
                         }
                     }
-                });
+                }));
             });
             if fx_dirty {
                 r.response.on_hover_text(busy_tip);
@@ -6818,13 +6818,13 @@ fn fixtures_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiStat
                         .desired_width(170.0),
                 );
                 if !folders.is_empty() {
-                    egui::ComboBox::from_id_salt("fxfolders").selected_text("▾").width(24.0).show_ui(ui, |ui| {
+                    skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("fxfolders").selected_text("▾").width(24.0).show_ui(ui, |ui| {
                         for f in &folders {
                             if ui.selectable_label(false, f.as_str()).clicked() {
                                 st.fx_folder = f.clone();
                             }
                         }
-                    });
+                    }));
                 }
                 let target = config::sanitize_folder(&st.fx_folder);
                 let changed = target != ti.folder;
@@ -6883,7 +6883,7 @@ fn fixtures_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiStat
             // create from a shipped template: the copy is yours, the template stays built in
             let mut from_tpl: Option<&TypeInfo> = None;
             let r = ui.add_enabled_ui(!fx_dirty, |ui| {
-            egui::ComboBox::from_id_salt("fxtpl")
+            skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("fxtpl")
                 .selected_text(t("Aus Vorlage …", "From template …"))
                 .width(200.0)
                 .show_ui(ui, |ui| {
@@ -6894,7 +6894,7 @@ fn fixtures_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiStat
                             from_tpl = Some(ti);
                         }
                     }
-                });
+                }));
             });
             if fx_dirty {
                 r.response.on_hover_text(busy_tip);
@@ -6931,7 +6931,7 @@ fn fixtures_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiStat
                         ti.file
                     ));
                     ui.horizontal_wrapped(|ui| {
-                        egui::ComboBox::from_id_salt("qxfmode")
+                        skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("qxfmode")
                             .selected_text(
                                 ti.ft.modes
                                     .get(st.qxf_copy_mode)
@@ -6946,7 +6946,7 @@ fn fixtures_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiStat
                                         tf!("{} ({} Kan.)", "{} ({} ch.)", m.name, m.channels.len()),
                                     );
                                 }
-                            });
+                            }));
                         if ui
                             .add(skin::Key::new(t("Als bearbeitbare Textdatei kopieren", "Copy as editable text file")))
                             .clicked()
@@ -7076,17 +7076,17 @@ fn fixtures_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiStat
                     let ch = &mut fx.channels[c];
                     ui.horizontal_wrapped(|ui| {
                         ui.label(RichText::new(format!("{:>3}", c + 1)).monospace().strong());
-                        egui::ComboBox::from_id_salt("kind")
+                        skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("kind")
                             .selected_text(ch.kind.label())
                             .width(150.0)
                             .show_ui(ui, |ui| {
                                 for k in ChanKind::all() {
                                     ui.selectable_value(&mut ch.kind, k, k.label());
                                 }
-                            });
+                            }));
                         ui.add(egui::TextEdit::singleline(&mut ch.label).desired_width(170.0));
                         ui.label(t("Ruhewert", "Rest value"));
-                        ui.add(egui::DragValue::new(&mut ch.rest).range(0..=255));
+                        skin::keyed(ui, |ui| ui.add(egui::DragValue::new(&mut ch.rest).range(0..=255)));
                         let caps_btn = format!(
                             "{} {} ({})",
                             if fx.open_caps[c] { "⏷" } else { "⏵" },
@@ -7282,19 +7282,19 @@ fn caps_editor(ui: &mut egui::Ui, ch: &mut FixtureChannel, bpm: bool) {
         for (k, cap) in ch.caps.iter_mut().enumerate() {
             ui.push_id(("cap", k), |ui| {
                 ui.horizontal(|ui| {
-                    ui.add(egui::DragValue::new(&mut cap.min).range(0..=255));
+                    skin::keyed(ui, |ui| ui.add(egui::DragValue::new(&mut cap.min).range(0..=255)));
                     ui.label("–");
-                    ui.add(egui::DragValue::new(&mut cap.max).range(0..=255));
+                    skin::keyed(ui, |ui| ui.add(egui::DragValue::new(&mut cap.max).range(0..=255)));
                 });
             });
             let mut idx = effect_index(&cap.effect);
-            egui::ComboBox::from_id_salt(("eff", k))
+            skin::keyed(ui, |ui| egui::ComboBox::from_id_salt(("eff", k))
                 .selected_text(names[idx])
                 .show_ui(ui, |ui| {
                     for (i, name) in names.iter().enumerate() {
                         ui.selectable_value(&mut idx, i, *name).on_hover_text(effect_help(i));
                     }
-                })
+                }))
                 .response
                 .on_hover_text(effect_help(idx));
             if idx != effect_index(&cap.effect) {
@@ -7572,14 +7572,14 @@ fn library_detail(
         ui.end_row();
         ui.label(t("Startadresse", "Start address"));
         ui.horizontal(|ui| {
-            ui.add(egui::DragValue::new(&mut st.lib_address).range(1..=512));
+            skin::keyed(ui, |ui| ui.add(egui::DragValue::new(&mut st.lib_address).range(1..=512)));
             if helped(ui.add(skin::Key::new(t("nächste freie", "next free"))), "Setzt die erste freie Adresse im Universum, an der das Gerät Platz hat.", "Sets the first free address in the universe where the device fits.").clicked() {
                 st.lib_address = show.next_free_address(&st.patch, st.lib_universe, len).unwrap_or(1);
             }
         });
         ui.end_row();
         ui.label(t("Anzahl", "Amount"));
-        ui.add(egui::DragValue::new(&mut st.lib_count).range(1..=512));
+        skin::keyed(ui, |ui| ui.add(egui::DragValue::new(&mut st.lib_count).range(1..=512)));
         ui.end_row();
     });
 
@@ -7766,7 +7766,7 @@ fn outputs_section(ui: &mut egui::Ui, show: &Show, shared: &Arc<Shared>, st: &mu
                 // type
                 let mut choice = out_choice(&cur);
                 let before = choice;
-                egui::ComboBox::from_id_salt(("outkind", u))
+                skin::keyed(ui, |ui| egui::ComboBox::from_id_salt(("outkind", u))
                     .selected_text(out_choice_label(choice))
                     .width(250.0)
                     .show_ui(ui, |ui| {
@@ -7777,7 +7777,7 @@ fn outputs_section(ui: &mut egui::Ui, show: &Show, shared: &Arc<Shared>, st: &mu
                             }
                             ui.selectable_value(&mut choice, i, out_choice_label(i));
                         }
-                    });
+                    }));
                 let mut kind = cur.clone();
                 if choice != before {
                     kind = match choice {
@@ -7856,7 +7856,7 @@ fn outputs_section(ui: &mut egui::Ui, show: &Show, shared: &Arc<Shared>, st: &mu
                                 .map(|p| p.label())
                                 .unwrap_or_else(|| tf!("{} (nicht angesteckt)", "{} (not plugged in)", port))
                         };
-                        egui::ComboBox::from_id_salt(("outport", u))
+                        skin::keyed(ui, |ui| egui::ComboBox::from_id_salt(("outport", u))
                             .selected_text(shown)
                             .width(260.0)
                             .show_ui(ui, |ui| {
@@ -7869,7 +7869,7 @@ fn outputs_section(ui: &mut egui::Ui, show: &Show, shared: &Arc<Shared>, st: &mu
                                         *port = p.name.clone();
                                     }
                                 }
-                            });
+                            }));
                     }
                     OutKind::Udmx | OutKind::Off => {
                         ui.label("");
@@ -7915,7 +7915,7 @@ fn outputs_section(ui: &mut egui::Ui, show: &Show, shared: &Arc<Shared>, st: &mu
             ui.horizontal(|ui| {
                 if any_sacn {
                     ui.label(t("sACN-Priorität", "sACN priority"));
-                    ui.add(egui::DragValue::new(&mut s.sacn_priority).range(0..=200)).on_hover_text(t(
+                    skin::keyed(ui, |ui| ui.add(egui::DragValue::new(&mut s.sacn_priority).range(0..=200))).on_hover_text(t(
                         "0–200, Standard 100. Sendet ein Hauspult mit höherer Priorität, übernimmt es – ohne Kabel umzustecken.",
                         "0–200, default 100. If a house desk sends with a higher priority, it takes over – no re-plugging.",
                     ));
@@ -7923,7 +7923,7 @@ fn outputs_section(ui: &mut egui::Ui, show: &Show, shared: &Arc<Shared>, st: &mu
                 }
                 if any_open {
                     ui.label(t("Open-DMX-Bildrate", "Open DMX frame rate"));
-                    ui.add(egui::DragValue::new(&mut s.open_dmx_hz).range(5..=44).suffix(" Hz")).on_hover_text(t(
+                    skin::keyed(ui, |ui| ui.add(egui::DragValue::new(&mut s.open_dmx_hz).range(5..=44).suffix(" Hz"))).on_hover_text(t(
                         "Bilder pro Sekunde für Open-DMX-Adapter (Standard 30). Flackert ein billiger Klon, die Rate senken.",
                         "Frames per second for Open DMX adapters (default 30). If a cheap clone flickers, lower the rate.",
                     ));
@@ -8050,7 +8050,7 @@ fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &
                     }
                     ui.label("Port");
                     ui.horizontal(|ui| {
-                        ui.add(egui::DragValue::new(&mut s.artnet_port).range(1..=65535));
+                        skin::keyed(ui, |ui| ui.add(egui::DragValue::new(&mut s.artnet_port).range(1..=65535)));
                         if ui
                             .add_enabled(s.artnet_port != 6454, skin::Key::new(t("Standard", "Default")))
                             .clicked()
@@ -8061,12 +8061,12 @@ fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &
                     ui.end_row();
                     ui.label(t("Wiederholrate", "Refresh rate"));
                     ui.horizontal(|ui| {
-                        ui.add(
+                        skin::keyed(ui, |ui| ui.add(
                             egui::DragValue::new(&mut s.refresh_hz)
                                 .range(1.0..=44.0)
                                 .speed(0.5)
                                 .suffix(" Hz"),
-                        );
+                        ));
                         if ui
                             .add_enabled((s.refresh_hz - 40.0).abs() > 0.01, skin::Key::new(t("Standard", "Default")))
                             .clicked()
@@ -8125,27 +8125,27 @@ fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &
                 for &ch in &used {
                     // the MIDI channel itself can be changed to any free one
                     let mut to = ch;
-                    egui::ComboBox::from_id_salt(("mch", ch))
+                    skin::keyed(ui, |ui| egui::ComboBox::from_id_salt(("mch", ch))
                         .selected_text(format!("MIDI {}", ch + 1))
                         .width(90.0)
                         .show_ui(ui, |ui| {
                             for c in (0..16).filter(|c| *c == ch || !used.contains(c)) {
                                 ui.selectable_value(&mut to, c, format!("MIDI {}", c + 1));
                             }
-                        });
+                        }));
                     if to != ch {
                         moved = Some((ch, to));
                     }
                     if let Some(m) = s.midi[ch].as_mut() {
-                        ui.add(egui::DragValue::new(&mut m.universe).range(0..=config::MAX_UNIVERSE));
-                        egui::ComboBox::from_id_salt(("blk", ch))
+                        skin::keyed(ui, |ui| ui.add(egui::DragValue::new(&mut m.universe).range(0..=config::MAX_UNIVERSE)));
+                        skin::keyed(ui, |ui| egui::ComboBox::from_id_salt(("blk", ch))
                             .selected_text(format!("{}", m.block + 1))
                             .width(40.0)
                             .show_ui(ui, |ui| {
                                 for b in 0..4u8 {
                                     ui.selectable_value(&mut m.block, b, format!("{}", b + 1));
                                 }
-                            });
+                            }));
                         ui.label(format!("{}–{}", m.first_slot() + 1, m.first_slot() + BLOCK_SIZE));
                     }
                     if ui.add(skin::Key::new(RichText::new("×").size(19.0)).small()).on_hover_text(t("Zuordnung entfernen", "Remove mapping")).clicked() {
@@ -8269,13 +8269,13 @@ fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &
                 });
                 ui.end_row();
                 ui.label(t("Info unter Kacheln", "Info below tiles"));
-                egui::ComboBox::from_id_salt("tileinfo2")
+                skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("tileinfo2")
                     .selected_text(tile_info_label(prefs.tile))
                     .show_ui(ui, |ui| {
                         for ti in [TileInfo::Nothing, TileInfo::Address, TileInfo::Dimmer, TileInfo::Midi] {
                             ui.selectable_value(&mut prefs.tile, ti, tile_info_label(ti));
                         }
-                    });
+                    }));
                 ui.end_row();
                 ui.label(t("Fader-Werte", "Fader values"));
                 ui.horizontal(|ui| {
@@ -8421,14 +8421,14 @@ fn update_ui(ui: &mut egui::Ui, params: &BridgeParams, show: &Show, st: &mut UiS
     let state = update::state();
     ui.horizontal_wrapped(|ui| {
         let mut mode = st.prefs.updates;
-        egui::ComboBox::from_id_salt("updmode")
+        skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("updmode")
             .selected_text(update_mode_label(mode))
             .width(330.0)
             .show_ui(ui, |ui| {
                 for m in [config::UpdateMode::Stable, config::UpdateMode::Beta, config::UpdateMode::Off] {
                     ui.selectable_value(&mut mode, m, update_mode_label(m));
                 }
-            });
+            }));
         if mode != st.prefs.updates {
             st.prefs.updates = mode;
             save_prefs(params, st);

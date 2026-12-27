@@ -183,8 +183,8 @@ fn rounded_poly(r: Rect, rad: f32) -> Vec<Pos2> {
     pts
 }
 
-/// Fill a rounded rectangle with a colour that depends on the place (fan from the middle)
-fn shaded(p: &egui::Painter, r: Rect, rad: f32, col: impl Fn(f32, f32) -> Color32) {
+/// A rounded rectangle whose colour depends on the place (fan from the middle)
+fn shaded(r: Rect, rad: f32, col: impl Fn(f32, f32) -> Color32) -> egui::Shape {
     let at = |q: Pos2| col((q.x - r.left()) / r.width().max(1.0), (q.y - r.top()) / r.height().max(1.0));
     let mut m = epaint::Mesh::default();
     let c = r.center();
@@ -197,7 +197,7 @@ fn shaded(p: &egui::Painter, r: Rect, rad: f32, col: impl Fn(f32, f32) -> Color3
     for i in 0..n {
         m.add_triangle(0, 1 + i, 1 + (i + 1) % n);
     }
-    p.add(egui::Shape::mesh(m));
+    egui::Shape::mesh(m)
 }
 
 /// Corner radius of every key – fill, light, sheen and rim all use this one shape
@@ -206,36 +206,67 @@ pub const KEY_RADIUS: f32 = 5.0;
 /// A key, drawn from one shape: the fill (crisp, antialiased), light from the top left across the
 /// face, a soft sheen in the upper left, and the rim on top. All layers share the same corner.
 pub fn key_face(painter: &egui::Painter, rect: Rect, base: Color32, pressed: bool) {
+    painter.extend(key_shapes(rect, base, pressed));
+}
+
+/// The shapes of a key (see `key_face`) – to paint now or to slot in behind a widget
+pub fn key_shapes(rect: Rect, base: Color32, pressed: bool) -> Vec<egui::Shape> {
+    let mut out = Vec::with_capacity(8);
     let r = KEY_RADIUS.min(rect.height() / 2.0);
     if !pressed {
-        painter.rect_filled(rect.translate(egui::vec2(0.0, 1.5)), r, Color32::from_black_alpha(60));
+        out.push(egui::Shape::rect_filled(rect.translate(egui::vec2(0.0, 1.5)), r, Color32::from_black_alpha(60)));
     }
-    painter.rect_filled(rect, r, base);
-    // light across the face – inside the rim, so the edge of the mesh hides under the outline
+    out.push(egui::Shape::rect_filled(rect, r, base));
+    // light across the face – inside the rim, so the edge of the mesh hides under the bevel
     let face = rect.shrink(1.0);
     let fr = r - 1.0;
     let lit = mix(base, Color32::WHITE, 0.16);
     let dim = mix(base, Color32::BLACK, 0.18);
-    shaded(painter, face, fr, |tx, ty| {
+    out.push(shaded(face, fr, |tx, ty| {
         let t = (0.7 * ty + 0.3 * tx).clamp(0.0, 1.0);
-        let t = if pressed { 1.0 - t } else { t };
-        mix(lit, dim, t)
-    });
+        mix(lit, dim, if pressed { 1.0 - t } else { t })
+    }));
     if !pressed {
         // a soft sheen in the upper left, gone toward the middle
-        shaded(painter, face, fr, |tx, ty| {
+        out.push(shaded(face, fr, |tx, ty| {
             let a = (1.0 - (0.8 * ty + 0.35 * tx) / 0.6).max(0.0) * 0.10;
             Color32::from_white_alpha((a * 255.0) as u8)
-        });
+        }));
     }
-    // rim: light bevel along the top and left, shade along the bottom and right, dark outline
-    let clip = painter.clip_rect();
-    let top = Rect::from_min_max(rect.min, egui::pos2(rect.max.x, rect.center().y));
-    let bottom = Rect::from_min_max(egui::pos2(rect.min.x, rect.center().y), rect.max);
+    // bevel: light along the left and top, shade along the right and bottom (same corners)
+    let pts = rounded_poly(face.shrink(0.5), (fr - 0.5).max(0.0));
+    let q = pts.len() / 4; // points per corner: TL, TR, BR, BL
     let (hi, lo) = if pressed { (Color32::from_black_alpha(45), Color32::from_white_alpha(14)) } else { (Color32::from_white_alpha(42), Color32::from_black_alpha(55)) };
-    painter.with_clip_rect(clip.intersect(top)).rect_stroke(face, fr, Stroke::new(1.0, hi), egui::StrokeKind::Inside);
-    painter.with_clip_rect(clip.intersect(bottom)).rect_stroke(face, fr, Stroke::new(1.0, lo), egui::StrokeKind::Inside);
-    painter.rect_stroke(rect, r, Stroke::new(1.0, KEY_EDGE), egui::StrokeKind::Inside);
+    let mut light = vec![pts[4 * q - 1]];
+    light.extend_from_slice(&pts[0..2 * q]);
+    let mut shade = vec![pts[2 * q - 1]];
+    shade.extend_from_slice(&pts[2 * q..4 * q]);
+    out.push(egui::Shape::line(light, Stroke::new(1.0, hi)));
+    out.push(egui::Shape::line(shade, Stroke::new(1.0, lo)));
+    out.push(egui::Shape::rect_stroke(rect, r, Stroke::new(1.0, KEY_EDGE), egui::StrokeKind::Inside));
+    out
+}
+
+/// Give an egui widget (number field, drop-down) the key look: its own flat frame is switched
+/// off and a key is slid in behind it – same shape, light and rim as every other key
+pub fn keyed<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    let behind = ui.painter().add(egui::Shape::Noop);
+    let r = ui.scope(|ui| {
+        let w = &mut ui.visuals_mut().widgets;
+        for v in [&mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open] {
+            v.bg_fill = Color32::TRANSPARENT;
+            v.weak_bg_fill = Color32::TRANSPARENT;
+            v.bg_stroke = Stroke::NONE;
+            v.fg_stroke.color = Color32::from_rgb(0xF6, 0xF7, 0xF9);
+        }
+        add(ui)
+    });
+    let rect = r.response.rect;
+    let hover = ui.rect_contains_pointer(rect);
+    let down = hover && ui.input(|i| i.pointer.primary_down());
+    let base = if hover && ui.is_enabled() { mix(KEY, Color32::WHITE, 0.10) } else { KEY };
+    ui.painter().set(behind, egui::Shape::Vec(key_shapes(rect, base, down)));
+    r.inner
 }
 
 /// Base colour of a normal key and of a lit (selected) key
