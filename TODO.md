@@ -169,6 +169,19 @@ Features
   - **Art-Net/sACN input** as a source (record a desk into REAPER, take over a QLC+ show)
   - rule when several inputs drive one channel: latest wins (default), HTP as option
 
+- [ ] **Host compatibility Cubase, Ableton Live, Logic Pro** (besides REAPER)
+  - Logic: needs an **Audio Unit (AUv2)** – build it from our CLAP with clap-wrapper-rs
+    (`export_auv2!`), as AU instrument so the instrument track feeds it MIDI; check with `auval`
+    in CI on the macOS runner
+  - Cubase + Live: VST3 (have it); check with pluginval in CI
+  - automation slots must work in all three (Live: only shown after "Configure"; check names,
+    IDs, count change + reload)
+  - poly aftertouch per host (Cubase Key Editor, Live MPE/expressions, Logic) – document what
+    works where; notes + velocity work everywhere
+  - macOS: first network access triggers "Allow … to find devices on the local network" for the
+    host app – mention in README/installer
+  - per-host quick start in the README (track type, routing, where the plugin shows up)
+
 Look (small)
 - [ ] Settings → MIDI channel → universe/block: rows aligned (DMX range and × key sit lower than
       the rest), × keys as small as elsewhere
