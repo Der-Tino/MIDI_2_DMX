@@ -4,6 +4,9 @@ Only what changed for users – beta-to-beta back-and-forth is left out.
 
 ## 1.3.0 (2026-12-28)
 
+News-DE: MIDI2DMX 1.3.0 ist da: neuer Name, neuer Look und ein Netzwerk-Monitor, der Art-Net und sACN zeigt und Überschneidungen rot markiert.
+News-EN: MIDI2DMX 1.3.0 is out: new name, new look and a network monitor that shows Art-Net and sACN and flags overlaps in red.
+
 ### New name and look
 - **MIDI2DMX by Der-Tino** is the new name of MIDI ArtNet Bridge / DMX Bridge: the plugin speaks
   far more than Art-Net by now, and Art-Net is someone else's name. In the host it shows as
