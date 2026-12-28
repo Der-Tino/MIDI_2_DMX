@@ -239,6 +239,19 @@ fn parse_dmx(p: &[u8]) -> Option<(u16, &[u8])> {
 }
 
 fn record(m: &Monitor, ip: Ipv4Addr, port: u16, universe: u16, data: &[u8]) {
+    // our own packets can arrive with different sender addresses – Windows hands a broadcast
+    // back over loopback (127.0.0.1) now and then, or after a network change. Same port, own
+    // address = the same sender: file them under the LAN address, one line, no false conflict.
+    let ip = if is_own_port(port) {
+        let own = m.local_ips.lock().map(|g| g.clone()).unwrap_or_default();
+        if own.contains(&ip) {
+            own.iter().copied().find(|a| !a.is_loopback()).unwrap_or(ip)
+        } else {
+            ip
+        }
+    } else {
+        ip
+    };
     let Ok(mut v) = m.sources.lock() else { return };
     let now = Instant::now();
     let s = match v.iter_mut().position(|s| s.ip == ip && s.port == port && s.universe == universe) {
