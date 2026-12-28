@@ -20,6 +20,19 @@ die Werte direkt als **Art-Net** raus. Kein QLC+, kein virtuelles MIDI-Kabel, ke
 - **Import aus QLC+**: Geräte, Ausgänge je Universum und eigene Fixtures
 - Oberfläche auf Deutsch und Englisch (richtet sich nach der Systemsprache)
 
+## Getestete DAWs
+
+| DAW | Format | Stand |
+|---|---|---|
+| REAPER (Windows, macOS, Linux) | CLAP, VST3 | **getestet** – hier läuft das Plugin live |
+| Cubase | VST3 | in der Testphase – sollte laufen, noch nicht bestätigt |
+| Ableton Live | VST3 | in der Testphase – sollte laufen, noch nicht bestätigt |
+| Logic Pro | Audio Unit | geplant (1.4) |
+| andere (Bitwig, Studio One …) | CLAP, VST3 | ungetestet |
+
+Alles außerhalb von REAPER ist nach bestem Wissen und Gewissen geprüft, aber noch nicht auf der
+Bühne erprobt. Rückmeldungen aus anderen DAWs – ob es läuft oder nicht – gern als GitHub-Issue.
+
 ## Installation
 
 **1. Herunterladen:** Auf der

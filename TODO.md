@@ -181,6 +181,9 @@ Features
   - macOS: first network access triggers "Allow … to find devices on the local network" for the
     host app – mention in README/installer
   - per-host quick start in the README (track type, routing, where the plugin shows up)
+- [ ] Windows: the VST3 is a folder by spec (bundle) – the installer gives it the plugin icon
+      (desktop.ini + PlugIn.ico at the bundle root, folder attribute +s) so it looks like one
+      plugin in Explorer; a ZIP can't carry that attribute. macOS already shows one item.
 
 Look (small)
 - [ ] Settings → MIDI channel → universe/block: rows aligned (DMX range and × key sit lower than

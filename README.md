@@ -20,6 +20,19 @@ plugin sends it straight out as **Art-Net**. No QLC+, no virtual MIDI cable, no 
 - **Import from QLC+**: devices, universe outputs and your own fixtures
 - English and German interface (follows your system language)
 
+## Tested hosts
+
+| Host | Format | Status |
+|---|---|---|
+| REAPER (Windows, macOS, Linux) | CLAP, VST3 | **tested** – this is where the plugin is used live |
+| Cubase | VST3 | in testing – should work, not yet confirmed |
+| Ableton Live | VST3 | in testing – should work, not yet confirmed |
+| Logic Pro | Audio Unit | planned (1.4) |
+| others (Bitwig, Studio One …) | CLAP, VST3 | untested |
+
+Everything outside REAPER is checked to the best of our knowledge, but not yet proven on stage.
+Reports from other DAWs – working or not – are very welcome as a GitHub issue.
+
 ## Installation
 
 **1. Download** the ZIP for your system from the
