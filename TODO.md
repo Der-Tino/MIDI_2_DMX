@@ -140,9 +140,35 @@ Patch
 Help
 - [ ] Help: hover tooltips like FabFilter's help hints (chosen) – coverage of all controls still growing
 
+## 1.4 (from testing 1.3.0)
+
+Features
+- [ ] RDM (discovery, addressing, sensors)
+- [ ] Installers for Windows, macOS and Linux (remove old "DMX Bridge" bundles on install)
+- [ ] Header rework "rack unit" (labels column, Blackout/Output as keys, universe plaques,
+      MIDI window, tools cluster) – everything top-aligned, the patch line ends level with
+      the "ART-NET · sACN …" line under the logo
+- [ ] Network monitor: *Mark overlaps* on by default
+- [ ] Live: clear status when something overrides MIDI
+  - **OVERRIDE** (a fader was moved, MIDI takes over again on the next note): yellow lamp +
+    "Override active (n channels)" in the header and the folded bar, click = jump to it,
+    a key "Reset faders" right there
+  - **LOCK** (fader locked, holds even against MIDI – the dangerous one live): the same, but
+    the lamp blinks slowly (about 1 Hz, never fast – no strobe in the GUI) and says
+    "LOCK active (n channels) – MIDI is ignored there"
+  - both also in the compact bar, so they are seen with the header folded
+
+Look (small)
+- [ ] Settings → MIDI channel → universe/block: rows aligned (DMX range and × key sit lower than
+      the rest), × keys as small as elsewhere
+- [ ] Fixture editor ranges: label fields wider (the room is there), drop-downs as wide as the
+      widest entry
+- [ ] Patch / My Fixtures: the ▸ expand arrows sit too far right and get cut by the table –
+      move them left
+- [ ] Scrollbar overlaps the right edge of the panels – a few pixels inset
+- [ ] Expanded patch row: MIDI channel / note columns show in monospace – same font as the rest
+
 ## Ideas / to discuss
 
-- [ ] Easier fades in the timeline (originally: “pitch-shift-like” fades). Today: CC lanes
-      and poly aftertouch. Possible: a fade/release time per channel in the fixture file.
-- [ ] RDM – out of scope for now
-- [ ] RDM (discovery, addressing, sensors) – planned for 1.4
+- [ ] Easier fades in the timeline (originally: “pitch-shift-like” fades). Today: poly
+      aftertouch. Possible: a fade/release time per channel in the fixture file.
