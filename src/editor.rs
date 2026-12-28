@@ -2493,25 +2493,46 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, out
             });
         }
 
-        // conflicts: one universe, several active senders
+        // conflicts: one universe, several active senders. Each sender is told apart by address
+        // AND port, so this plugin, QLC+ on the same PC and a desk on the network are separate.
+        // Channels that more than one of them has driven (> 0) are an overlap: red. Without an
+        // overlap it can work – but only if the node merges the sources.
         let mut unis: Vec<u16> = sources.iter().filter(|s| s.active()).map(|s| s.universe).collect();
         unis.sort_unstable();
         unis.dedup();
         for u in unis {
-            let who: Vec<String> = sources
-                .iter()
-                .filter(|s| s.active() && s.universe == u)
-                .map(|s| source_name(&m, s))
-                .collect();
-            if who.len() > 1 {
+            let act: Vec<&crate::monitor::Source> = sources.iter().filter(|s| s.active() && s.universe == u).collect();
+            if act.len() < 2 {
+                continue;
+            }
+            let who: Vec<String> = act.iter().map(|s| source_name(&m, s)).collect();
+            let mut overlap: Vec<usize> = Vec::new();
+            for ch in 0..config::DMX_SIZE {
+                if act.iter().filter(|s| s.seen[ch]).count() > 1 {
+                    overlap.push(ch + 1);
+                }
+            }
+            if overlap.is_empty() {
                 ui.colored_label(
-                    RED,
+                    YELLOW,
                     tf!(
-                        "Universum {u}: {} Sender gleichzeitig ({}) – die Lampen springen zwischen beiden hin und her.",
-                        "Universe {u}: {} senders at once ({}) – the fixtures jump back and forth between them.",
-                        who.len(),
+                        "Universum {u}: {} Sender ({}) – ohne gemeinsame Kanäle. Das klappt nur, wenn der Node die Quellen zusammenführt (Merge/HTP); einfache Nodes springen sonst zwischen beiden.",
+                        "Universe {u}: {} senders ({}) – no shared channels. That only works if the node merges the sources (merge/HTP); simple nodes jump between them.",
+                        act.len(),
                         who.join(", ")
                     ),
+                );
+            } else {
+                ui.colored_label(
+                    RED,
+                    RichText::new(tf!(
+                        "Universum {u}: Überschneidung! {} Sender ({}) beanspruchen dieselben Kanäle: {}",
+                        "Universe {u}: overlap! {} senders ({}) claim the same channels: {}",
+                        act.len(),
+                        who.join(", "),
+                        channel_ranges(&overlap)
+                    ))
+                    .strong(),
                 );
             }
         }
@@ -4347,6 +4368,26 @@ fn expanded_frame<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) ->
 }
 
 /// "53–60", or just "53" for one channel
+/// "1–12, 47, 50–52" from a sorted list of channel numbers
+fn channel_ranges(chs: &[usize]) -> String {
+    let mut out: Vec<String> = Vec::new();
+    let mut i = 0;
+    while i < chs.len() {
+        let mut j = i;
+        while j + 1 < chs.len() && chs[j + 1] == chs[j] + 1 {
+            j += 1;
+        }
+        out.push(addr_range(chs[i], chs[j]));
+        i = j + 1;
+    }
+    if out.len() > 8 {
+        let n = out.len() - 8;
+        out.truncate(8);
+        out.push(tf!("… (+{n})", "… (+{n})"));
+    }
+    out.join(", ")
+}
+
 fn addr_range(a: usize, b: usize) -> String {
     if a == b {
         a.to_string()
