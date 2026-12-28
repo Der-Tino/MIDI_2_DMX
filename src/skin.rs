@@ -286,6 +286,8 @@ pub fn keyed<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
             v.bg_stroke = Stroke::NONE;
             v.fg_stroke.color = Color32::from_rgb(0xF6, 0xF7, 0xF9);
         }
+        // the label keeps clear of the rounded corners, like on the keys
+        ui.spacing_mut().button_padding.x += KEY_RADIUS;
         add(ui)
     });
     let rect = r.response.rect;
