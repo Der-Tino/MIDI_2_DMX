@@ -158,6 +158,17 @@ Features
     "LOCK active (n channels) – MIDI is ignored there"
   - both also in the compact bar, so they are seen with the header folded
 
+- [ ] **Input routing** (new tab "Inputs"), for an easy switch from other DAW light setups:
+  - **Automation slots**: plugin parameters the host can automate (any DAW, REAPER's parameter
+    modulation = sound-to-light for free). Count set in Settings (start 32, then 64/128 …),
+    takes effect after "Reload plugin" (CLAP/VST3 want a fixed parameter list); stable IDs
+    "slot_001 …" so saved automation survives. In the patch: per channel "MIDI" or "Automation
+    slot n"; the slot takes the channel's name ("Warp M · Pan") or a custom name. Prototype
+    first: can nih-plug build the list at load from the config, do names update without reload?
+  - **OSC input** from other devices/apps (TouchOSC, QLC+ OSC out, consoles)
+  - **Art-Net/sACN input** as a source (record a desk into REAPER, take over a QLC+ show)
+  - rule when several inputs drive one channel: latest wins (default), HTP as option
+
 Look (small)
 - [ ] Settings → MIDI channel → universe/block: rows aligned (DMX range and × key sit lower than
       the rest), × keys as small as elsewhere
