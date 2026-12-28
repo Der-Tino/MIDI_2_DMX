@@ -2568,8 +2568,8 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, out
         let mine: Vec<u16> = show.midi.iter().flatten().map(|x| x.universe).collect();
 
         ui.add_space(4.0);
-        // input and output next to each other, each as wide as its table (no gap in the middle)
-        ui.horizontal_top(|row| {
+        // input above output: each table only as wide as itself, no long line across the window
+        ui.vertical(|row| {
             row.vertical(|col| {
             // left: what arrives from the network
             egui::CollapsingHeader::new(RichText::new(t("Eingang · aus dem Netz", "Input · from the network")).strong())
@@ -2638,9 +2638,9 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, out
                     });
                 });
             });
-            row.add_space(32.0);
+            row.add_space(2.0);
             row.vertical(|col| {
-            // right: what this instance sends
+            // below: what this instance sends
             egui::CollapsingHeader::new(RichText::new(t("Ausgang · diese Instanz", "Output · this instance")).strong())
                 .id_salt("mon-out")
                 .default_open(true)
