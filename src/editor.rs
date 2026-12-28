@@ -123,6 +123,8 @@ struct UiState {
     /// monitor: highlight channels that were used (memory)
     /// memory is on unless switched off (MEMORY button latched by default)
     mon_memory_off: bool,
+    /// paint channels that several senders drive red in the monitor
+    mon_mark_overlap: bool,
     /// scope: channel selected with the big knob (0-based) and the knob's drag remainder
     mon_ch: usize,
     mon_knob_acc: f32,
@@ -443,7 +445,7 @@ fn hint(ui: &mut egui::Ui, text: &str) {
 /// What each section is for, shown on hover in help mode (German title, English title, text)
 const SECTION_HELP: &[(&str, &str, &str, &str)] = &[
     ("Bühne", "Stage", "Jedes Gerät als Kachel: so sieht man auf einen Blick, was gerade leuchtet.", "Every device as a tile: what is lit right now, at a glance."),
-    ("Art-Net im Netz", "Art-Net on the network",
+    ("DMX im Netzwerk", "DMX on the network",
      "Alle Art-Net-Sender, die dieser Rechner sieht (Broadcasts und Pakete an diesen PC), plus die eigene Ausgabe dieser Bridge. Unicast zwischen anderen Geräten kommt hier nicht an. Die markierte Zeile zeigt das Scope unten; ein Klick wechselt. Rot: zwei Sender auf einem Universum. Hinweis (Windows): Solange der Monitor zuhört, kann ein anderes Art-Net-Programm auf diesem PC (z. B. QLC+, Visualisierung) Unicast-Pakete verpassen – Monitor schließen bzw. „Im Hintergrund laufen“ ausschalten, wenn es die braucht.",
      "Every Art-Net sender this computer sees (broadcasts and packets to this PC), plus this bridge's own output. Unicast between other devices does not arrive here. The marked row is what the scope below shows; click to switch. Red: two senders on one universe. Note (Windows): while the monitor listens, another Art-Net program on this PC (e.g. QLC+, a visualiser) may miss unicast packets – close the monitor or switch “Run in background” off if that program needs them."),
     ("Patches", "Patches", "Ein Patch ist eine gespeicherte Geräteliste. Jede Plugin-Instanz merkt sich ihren aktiven Patch im DAW-Projekt.", "A patch is a saved list of devices. Each plugin instance remembers its active patch in the DAW project."),
@@ -1715,7 +1717,7 @@ fn tab_buttons(ui: &mut egui::Ui, shared: &Shared, st: &mut UiState) {
         (Tab::Patch, "Patch", patch_dirty),
         (Tab::Fixtures, t("Meine Fixtures", "My Fixtures"), fx_dirty),
         (Tab::Library, t("Fixture-Bibliothek", "Fixture Library"), false),
-        (Tab::Monitor, t("Art-Net-Monitor", "Art-Net Monitor"), false),
+        (Tab::Monitor, t("Netzwerk-Monitor", "Network monitor"), false),
         (Tab::Settings, t("Einstellungen", "Settings"), settings_dirty),
     ];
     for (tab, label, dirty) in tabs {
@@ -1742,7 +1744,7 @@ fn tab_buttons(ui: &mut egui::Ui, shared: &Shared, st: &mut UiState) {
                 Tab::Patch => t("Patch: welche Geräte wo hängen – und welche Note was steuert.", "Patch: which fixtures hang where – and which note drives what."),
                 Tab::Fixtures => t("Meine Fixtures: eigene Gerätetypen anlegen, aus Vorlagen ableiten, in Ordner sortieren.", "My Fixtures: create your own fixture types, derive them from templates, sort them into folders."),
                 Tab::Library => t("Fixture-Bibliothek: fertige Gerätetypen suchen und übernehmen.", "Fixture Library: find ready-made fixture types and take them over."),
-                Tab::Monitor => t("Art-Net-Monitor: was im Netz gesendet wird, als Oszilloskop.", "Art-Net Monitor: what is sent on the network, as an oscilloscope."),
+                Tab::Monitor => t("Netzwerk-Monitor: was im Netz an DMX unterwegs ist (Art-Net und sACN), als Oszilloskop.", "Network monitor: the DMX on the network (Art-Net and sACN), as an oscilloscope."),
                 Tab::Settings => t("Einstellungen: Ausgänge, MIDI-Kanäle, Sprache, Updates.", "Settings: outputs, MIDI channels, language, updates."),
             };
             let r = ui.add(b);
@@ -2040,6 +2042,33 @@ fn live_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, output
 }
 
 /// Who sends: IP and port, and whether it is this plugin or another program on this PC
+/// Where one output of a universe sends to, in a few words
+fn out_destination(show: &Show, k: &OutKind, universe: u16) -> String {
+    match k {
+        OutKind::ArtNet(ip) => {
+            let ip = ip.unwrap_or(show.artnet_ip);
+            if ip.is_broadcast() || ip.octets()[3] == 255 {
+                tf!("Art-Net → Broadcast {}", "Art-Net → broadcast {}", ip)
+            } else {
+                tf!("Art-Net → {}", "Art-Net → {}", ip)
+            }
+        }
+        OutKind::Sacn(None) => {
+            let su = crate::netout::sacn_universe(universe);
+            tf!("sACN → Multicast {} (Univ. {})", "sACN → multicast {} (univ. {})", crate::netout::sacn_multicast(su), su)
+        }
+        OutKind::Sacn(Some(ip)) => tf!("sACN → {}", "sACN → {}", ip),
+        OutKind::Osc(a) => tf!("OSC → {}", "OSC → {}", a),
+        OutKind::Ola => "OLA (127.0.0.1)".to_string(),
+        OutKind::EnttecPro(_) => "USB · Enttec Pro".to_string(),
+        OutKind::OpenDmx(_) => "USB · Open DMX".to_string(),
+        OutKind::Udmx => "USB · uDMX".to_string(),
+        OutKind::EurolitePro(_) => "USB · Eurolite".to_string(),
+        OutKind::Dmx4all(_) => "USB · DMX4ALL".to_string(),
+        OutKind::Off => t("aus", "off").to_string(),
+    }
+}
+
 fn source_name(m: &crate::monitor::Monitor, s: &crate::monitor::Source) -> String {
     let base = if s.port > 0 { format!("{}:{}", s.ip, s.port) } else { s.ip.to_string() };
     if crate::monitor::is_own(m, s.ip) {
@@ -2428,7 +2457,7 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, out
     let mut bg = st.prefs.monitor_background;
     section_with(
         ui,
-        t("Art-Net im Netz", "Art-Net on the network"),
+        t("DMX im Netzwerk", "DMX on the network"),
         |ui| {
             ui.checkbox(&mut bg, t("Im Hintergrund laufen", "Run in background")).on_hover_text(t(
                 "An: der Monitor hört weiter zu und merkt sich (MEMORY), welche Kanäle benutzt wurden – auch wenn dieser Tab \
@@ -2547,10 +2576,12 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, out
                 .id_salt("mon-in")
                 .default_open(true)
                 .show(col, |ui| {
-                    egui::Grid::new("mongrid-in").striped(true).num_columns(6).show(ui, |ui| {
+                    egui::Grid::new("mongrid-in").striped(true).num_columns(8).show(ui, |ui| {
                         for h in [
                             t("Universum", "Universe"),
+                            t("Protokoll", "Protocol"),
                             t("Sender", "Sender"),
+                            t("Name", "Name"),
                             t("Pakete/s", "Packets/s"),
                             t("zuletzt", "last"),
                             t("Kanäle > 0", "Channels > 0"),
@@ -2573,7 +2604,25 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, out
                             {
                                 st.mon_sel = Some((s.ip, s.universe));
                             }
+                            ui.colored_label(col, s.proto.label()).on_hover_text(match s.proto {
+                                crate::monitor::Proto::ArtNet => t("Art-Net, UDP-Port 6454", "Art-Net, UDP port 6454").to_string(),
+                                crate::monitor::Proto::Sacn => tf!(
+                                    "sACN (E1.31), UDP-Port 5568 – sACN-Universum {} = Universum {} hier",
+                                    "sACN (E1.31), UDP port 5568 – sACN universe {} = universe {} here",
+                                    s.universe + 1,
+                                    s.universe
+                                ),
+                            });
                             ui.colored_label(col, source_name(&m, s));
+                            // sACN names itself (and says how strongly it wants to win); Art-Net doesn't
+                            if s.name.is_empty() {
+                                ui.colored_label(Color32::from_gray(110), "–");
+                            } else {
+                                ui.colored_label(col, tf!("{} · Prio {}", "{} · prio {}", s.name, s.prio)).on_hover_text(t(
+                                    "sACN-Priorität: bei mehreren Quellen auf einem Universum nimmt ein sACN-Node die höchste.",
+                                    "sACN priority: with several sources on one universe an sACN node takes the highest.",
+                                ));
+                            }
                             ui.colored_label(col, format!("{:.0}", s.rate));
                             let ago = s.last.elapsed().as_secs_f32();
                             ui.colored_label(col, if ago < 1.0 { t("jetzt", "now").to_string() } else { format!("{ago:.0} s") });
@@ -2596,9 +2645,10 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, out
                 .id_salt("mon-out")
                 .default_open(true)
                 .show(col, |ui| {
-                    egui::Grid::new("mongrid-out").striped(true).num_columns(4).show(ui, |ui| {
+                    egui::Grid::new("mongrid-out").striped(true).num_columns(5).show(ui, |ui| {
                         for h in [
                             t("Universum", "Universe"),
+                            t("Ziel", "Destination"),
                             t("Pakete/s", "Packets/s"),
                             t("Status", "Status"),
                             t("Kanäle > 0", "Channels > 0"),
@@ -2615,6 +2665,9 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, out
                             {
                                 st.mon_sel = Some((s.ip, s.universe));
                             }
+                            // where this universe goes: broadcast, a fixed IP, multicast, USB …
+                            let dests: Vec<String> = config::outputs_for(&show.outputs, s.universe).iter().map(|k| out_destination(show, k, s.universe)).collect();
+                            ui.label(if dests.is_empty() { "–".to_string() } else { dests.join(" + ") });
                             let art = config::outputs_for(&show.outputs, s.universe).iter().any(|k| matches!(k, OutKind::ArtNet(_)));
                             if art && own_live(s.universe) {
                                 ui.label(format!("{:.0}", out_rate / art_unis as f32));
@@ -2646,6 +2699,22 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, out
     // channel view of the selected sender
     let sel = shown_key.and_then(|(ip, u)| view.iter().find(|s| s.ip == ip && s.universe == u));
     let Some(s) = sel else { return };
+    // overlap on the shown universe: channels that more than one active sender has driven
+    let overlap: Vec<bool> = {
+        let act: Vec<&crate::monitor::Source> = sources.iter().filter(|x| x.active() && x.universe == s.universe).collect();
+        (0..config::DMX_SIZE).map(|ch| act.iter().filter(|x| x.seen[ch]).count() > 1).collect()
+    };
+    let any_overlap = overlap.iter().any(|b| *b);
+    ui.horizontal(|ui| {
+        ui.checkbox(&mut st.mon_mark_overlap, t("Überschneidungen markieren", "Mark overlaps")).on_hover_text(t(
+            "Färbt die Kanäle rot, die auf diesem Universum mehrere Sender beanspruchen.",
+            "Paints the channels red that several senders claim on this universe.",
+        ));
+        if st.mon_mark_overlap && !any_overlap {
+            ui.label(RichText::new(t("– hier keine", "– none here")).weak());
+        }
+    });
+    let overlap_mark: Option<&[bool]> = (st.mon_mark_overlap && any_overlap).then_some(overlap.as_slice());
     let phosphor = st.prefs.phosphor;
     // afterglow: shown value = max(now, previous · decay) – about a second to fade out
     let dt = ui.input(|i| i.stable_dt).clamp(0.0, 0.1);
@@ -2670,7 +2739,7 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, out
             let internal_src = s.ip == crate::monitor::INTERNAL_IP;
             let linked = if internal_src { own_live(s.universe) } else { s.active() };
             let label = format!("U{}", s.universe);
-            monitor_scope(ui, s, &glow, st, &keys, linked, &label);
+            monitor_scope(ui, s, &glow, st, &keys, linked, &label, overlap_mark);
         } else {
             ui.horizontal_wrapped(|ui| {
                 let mut mem_on = !st.mon_memory_off;
@@ -2687,14 +2756,14 @@ fn monitor_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, out
                 }
             });
             ui.add_space(4.0);
-            monitor_flat(ui, s, !st.mon_memory_off);
+            monitor_flat(ui, s, !st.mon_memory_off, overlap_mark);
         }
     });
     let _ = shared;
 }
 
 /// Plain 512-channel grid with hover readout
-fn monitor_flat(ui: &mut egui::Ui, s: &crate::monitor::Source, memory: bool) {
+fn monitor_flat(ui: &mut egui::Ui, s: &crate::monitor::Source, memory: bool, overlap: Option<&[bool]>) {
     let n = config::DMX_SIZE;
     let w = ui.available_width();
     let label_w = 34.0;
@@ -2732,6 +2801,12 @@ fn monitor_flat(ui: &mut egui::Ui, s: &crate::monitor::Source, memory: bool) {
         } else if memory && s.seen[i] {
             // was on before: a faint amber glow, the same colour family
             p.rect_filled(r, 0.0, Color32::from_rgb(0x3A, 0x2A, 0x10));
+        }
+    }
+    // channels several senders claim: a red frame
+    if let Some(ov) = overlap {
+        for i in (0..n).filter(|i| ov[*i]) {
+            p.rect_stroke(cell(i).shrink(0.5), 0.0, egui::Stroke::new(2.0_f32, RED), egui::StrokeKind::Inside);
         }
     }
     let thin = egui::Stroke::new(1.0_f32, Color32::from_rgb(0x26, 0x30, 0x2A));
@@ -3155,6 +3230,7 @@ fn monitor_scope(
     keys: &[(std::net::Ipv4Addr, u16)],
     linked: bool,
     src_label: &str,
+    overlap: Option<&[bool]>,
 ) {
     let n = config::DMX_SIZE;
     let cols = 32usize;
@@ -3547,7 +3623,7 @@ fn monitor_scope(
         let mx = er.right() + 14.0;
         for dx in [0.0, 0.5] {
             p.text(egui::pos2(mx + dx, plate_y - 7.0), egui::Align2::LEFT_CENTER, "DMX512", mono(17.0), ink);
-            p.text(egui::pos2(mx + dx * 0.6, plate_y + 10.0), egui::Align2::LEFT_CENTER, "ART-NET MONITOR", mono(10.0), ink);
+            p.text(egui::pos2(mx + dx * 0.6, plate_y + 10.0), egui::Align2::LEFT_CENTER, "NETWORK MONITOR", mono(10.0), ink);
         }
     }
 
@@ -3689,6 +3765,12 @@ fn monitor_scope(
             }
         }
     };
+    // channels several senders claim: a red frame around the cell
+    if let (Some(ov), false) = (overlap, trace) {
+        for i in (0..n).filter(|i| ov[*i]) {
+            sp.rect_stroke(cell(i).shrink(1.0), 0.0, egui::Stroke::new(1.5_f32, RED), egui::StrokeKind::Inside);
+        }
+    }
     // the beam writes no boxes – only characters and short strokes.
     // Memory: a channel that was on before (and is at 0 now) gets a short glowing dash.
     if memory && !trace {
@@ -3765,6 +3847,16 @@ fn monitor_scope(
         let y_of = |v: f32| grid.bottom() - v / 255.0 * grid.height();
         let tb = 1.15 * eff;
         let range = first..first + vis;
+        // channels several senders claim: a red band behind the trace
+        if let Some(ov) = overlap {
+            for i in range.clone().filter(|i| ov[*i]) {
+                sp.rect_filled(
+                    egui::Rect::from_x_y_ranges(x_of(i)..=x_of(i) + w, grid.top()..=grid.bottom()),
+                    0.0,
+                    RED.gamma_multiply(0.22),
+                );
+            }
+        }
         // scale: values on every 4th line
         for r in (0..=rows).step_by(4) {
             let v = 255 * (rows - r) / rows;
@@ -8285,7 +8377,7 @@ fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &
                     ui.radio_value(&mut prefs.notes, NoteFmt::Both, t("beides", "both"));
                 });
                 ui.end_row();
-                ui.label("Art-Net-Monitor");
+                ui.label(t("Netzwerk-Monitor", "Network monitor"));
                 ui.horizontal(|ui| {
                     ui.radio_value(&mut prefs.phosphor, false, t("schlicht", "plain"));
                     ui.radio_value(&mut prefs.phosphor, true, t("Phosphor (Tinotronix)", "Phosphor (Tinotronix)"))

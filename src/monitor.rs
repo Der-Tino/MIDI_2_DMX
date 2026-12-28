@@ -1,4 +1,7 @@
-//! Art-Net monitor: listens on UDP 6454 and records every ArtDmx packet per sender and universe.
+//! Network monitor: listens for DMX over IP – Art-Net on UDP 6454 and sACN (E1.31) on UDP 5568
+//! (multicast groups of the first 32 universes, plus unicast) – and records every packet per
+//! protocol, sender and universe. sACN universes are stored in the plugin's numbering
+//! (sACN 1 = universe 0), so the same universe over both protocols lines up.
 //!
 //! Runs only while the monitor tab is open (plus a few seconds). The port is opened with
 //! SO_REUSEADDR so that other Art-Net software on this computer can keep using it. What the
@@ -15,9 +18,34 @@ use crate::config::DMX_SIZE;
 use crate::i18n::t;
 use crate::tf;
 
+/// DMX-over-IP protocol of a source
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Proto {
+    #[default]
+    ArtNet,
+    Sacn,
+}
+
+impl Proto {
+    pub fn label(self) -> &'static str {
+        match self {
+            Proto::ArtNet => "Art-Net",
+            Proto::Sacn => "sACN",
+        }
+    }
+}
+
+/// sACN universes the monitor joins (multicast): plugin universes 0–31 = sACN 1–32
+pub const SACN_WATCH: u16 = 32;
+
 /// One sender on one universe
 #[derive(Clone)]
 pub struct Source {
+    pub proto: Proto,
+    /// sACN: the source name the sender gives itself ("QLC+", "grandMA3" …); Art-Net: empty
+    pub name: String,
+    /// sACN priority (0–200, default 100); Art-Net: 0
+    pub prio: u8,
     pub ip: Ipv4Addr,
     /// UDP port it sends from: two programs on one PC share the IP, not the port
     pub port: u16,
@@ -65,6 +93,9 @@ pub fn internal_source(universe: u16, data: [u8; DMX_SIZE]) -> Source {
         seen = *e;
     }
     Source {
+        proto: Proto::ArtNet,
+        name: String::new(),
+        prio: 0,
         ip: INTERNAL_IP,
         port: 0,
         universe,
@@ -199,6 +230,10 @@ fn listen(m: Arc<Monitor>) {
         *g = own;
     }
 
+    // sACN alongside, in its own thread, as long as this listener runs
+    let m3 = m.clone();
+    crate::bg::spawn("midi2dmx-sacn-monitor", move || listen_sacn(m3));
+
     let mut buf = [0u8; 1024];
     loop {
         // without "run in background" the listener stops 10 s after the monitor was last shown
@@ -220,11 +255,77 @@ fn listen(m: Arc<Monitor>) {
         m.rx_packets.fetch_add(1, Relaxed);
         if let Some((universe, data)) = parse_dmx(&buf[..n]) {
             m.rx_dmx.fetch_add(1, Relaxed);
-            record(&m, *from.ip(), from.port(), universe, data);
+            record(&m, Proto::ArtNet, *from.ip(), from.port(), universe, data, "", 0);
         }
         tick_rates(&m);
     }
     m.running.store(false, Relaxed);
+}
+
+fn bind_sacn() -> Option<UdpSocket> {
+    use socket2::{Domain, Protocol, Socket, Type};
+    let s = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP)).ok()?;
+    let _ = s.set_reuse_address(true);
+    let addr: SocketAddr = SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, crate::netout::SACN_PORT).into();
+    s.bind(&addr.into()).ok()?;
+    let u: UdpSocket = s.into();
+    u.set_read_timeout(Some(Duration::from_millis(250))).ok()?;
+    let iface = crate::artnet::local_ip_for(Ipv4Addr::BROADCAST).unwrap_or(Ipv4Addr::UNSPECIFIED);
+    for su in 1..=SACN_WATCH {
+        let _ = u.join_multicast_v4(&crate::netout::sacn_multicast(su), &iface);
+    }
+    Some(u)
+}
+
+/// sACN listener: runs while the Art-Net listener runs (same on/off rules); without a free
+/// port 5568 it just stays quiet – Art-Net keeps working
+fn listen_sacn(m: Arc<Monitor>) {
+    let Some(sock) = bind_sacn() else { return };
+    let mut buf = [0u8; 1200];
+    while m.running.load(Relaxed) && !crate::bg::stopping() {
+        let (n, from) = match sock.recv_from(&mut buf) {
+            Ok(x) => x,
+            Err(_) => continue,
+        };
+        let SocketAddr::V4(from) = from else { continue };
+        m.rx_packets.fetch_add(1, Relaxed);
+        if let Some(p) = parse_sacn(&buf[..n]) {
+            m.rx_dmx.fetch_add(1, Relaxed);
+            // in the plugin's numbering: sACN 1 = universe 0
+            let uni = p.universe.saturating_sub(1);
+            record(&m, Proto::Sacn, *from.ip(), from.port(), uni, p.data, &p.name, p.prio);
+        }
+    }
+}
+
+struct SacnPacket<'a> {
+    universe: u16,
+    name: String,
+    prio: u8,
+    data: &'a [u8],
+}
+
+/// E1.31 data packet (ANSI E1.31-2016): root vector 4, framing vector 2, DMP start code 0.
+/// Preview data and stream-terminated packets are skipped.
+fn parse_sacn(p: &[u8]) -> Option<SacnPacket<'_>> {
+    if p.len() < 126 || &p[4..16] != b"ASC-E1.17\0\0\0" {
+        return None;
+    }
+    let be32 = |i: usize| u32::from_be_bytes([p[i], p[i + 1], p[i + 2], p[i + 3]]);
+    if be32(18) != 0x0000_0004 || be32(40) != 0x0000_0002 || p[117] != 0x02 {
+        return None;
+    }
+    let options = p[112];
+    if options & 0x80 != 0 || options & 0x40 != 0 || p[125] != 0 {
+        return None;
+    }
+    let name_raw = &p[44..108];
+    let end = name_raw.iter().position(|&b| b == 0).unwrap_or(name_raw.len());
+    let name = String::from_utf8_lossy(&name_raw[..end]).trim().to_string();
+    let universe = u16::from_be_bytes([p[113], p[114]]);
+    let count = (u16::from_be_bytes([p[123], p[124]]) as usize).saturating_sub(1).min(DMX_SIZE);
+    let end = (126 + count).min(p.len());
+    Some(SacnPacket { universe, name, prio: p[108], data: &p[126..end] })
 }
 
 /// ArtDmx (OpCode 0x5000): returns (port address, DMX data)
@@ -238,7 +339,8 @@ fn parse_dmx(p: &[u8]) -> Option<(u16, &[u8])> {
     Some((universe, &p[18..end]))
 }
 
-fn record(m: &Monitor, ip: Ipv4Addr, port: u16, universe: u16, data: &[u8]) {
+#[allow(clippy::too_many_arguments)]
+fn record(m: &Monitor, proto: Proto, ip: Ipv4Addr, port: u16, universe: u16, data: &[u8], name: &str, prio: u8) {
     // our own packets can arrive with different sender addresses – Windows hands a broadcast
     // back over loopback (127.0.0.1) now and then, or after a network change. Same port, own
     // address = the same sender: file them under the LAN address, one line, no false conflict.
@@ -254,10 +356,13 @@ fn record(m: &Monitor, ip: Ipv4Addr, port: u16, universe: u16, data: &[u8]) {
     };
     let Ok(mut v) = m.sources.lock() else { return };
     let now = Instant::now();
-    let s = match v.iter_mut().position(|s| s.ip == ip && s.port == port && s.universe == universe) {
+    let s = match v.iter_mut().position(|s| s.proto == proto && s.ip == ip && s.port == port && s.universe == universe) {
         Some(i) => &mut v[i],
         None => {
             v.push(Source {
+                proto,
+                name: name.to_string(),
+                prio,
                 ip,
                 port,
                 universe,
@@ -270,11 +375,15 @@ fn record(m: &Monitor, ip: Ipv4Addr, port: u16, universe: u16, data: &[u8]) {
                 win_start: now,
                 win_count: 0,
             });
-            v.sort_by_key(|s| (s.universe, s.ip, s.port));
-            let i = v.iter().position(|s| s.ip == ip && s.port == port && s.universe == universe).unwrap_or(0);
+            v.sort_by_key(|s| (s.universe, s.proto as u8, s.ip, s.port));
+            let i = v.iter().position(|s| s.proto == proto && s.ip == ip && s.port == port && s.universe == universe).unwrap_or(0);
             &mut v[i]
         }
     };
+    if s.name != name {
+        s.name = name.to_string();
+    }
+    s.prio = prio;
     s.data = [0; DMX_SIZE];
     s.data[..data.len()].copy_from_slice(data);
     for (i, v) in data.iter().enumerate() {
@@ -353,8 +462,8 @@ pub fn listening_text(m: &Monitor, rate: f32, dmx_rate: f32) -> String {
         None => {
             let other = (rate - dmx_rate).max(0.0);
             let mut t = tf!(
-                "lauscht auf UDP-Port 6454 · {:.0} DMX-Pakete/s",
-                "listening on UDP port 6454 · {:.0} DMX packets/s",
+                "lauscht auf UDP 6454 (Art-Net) und 5568 (sACN) · {:.0} DMX-Pakete/s",
+                "listening on UDP 6454 (Art-Net) and 5568 (sACN) · {:.0} DMX packets/s",
                 dmx_rate
             );
             if other >= 0.5 {
@@ -366,5 +475,30 @@ pub fn listening_text(m: &Monitor, rate: f32, dmx_rate: f32) -> String {
             }
             t
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_our_own_sacn_packet() {
+        let mut p = crate::netout::sacn_header(&[7; 16]);
+        let mut frame = [0u8; DMX_SIZE];
+        frame[0] = 255;
+        frame[12] = 128;
+        crate::netout::sacn_fill(&mut p, 1, crate::netout::sacn_universe(3), &frame);
+        let s = parse_sacn(&p).expect("valid E1.31 packet");
+        assert_eq!(s.universe, 4);
+        assert_eq!(s.name, "MIDI2DMX (Der-Tino)");
+        assert_eq!(s.prio, 100);
+        assert_eq!(s.data.len(), DMX_SIZE);
+        assert_eq!((s.data[0], s.data[12]), (255, 128));
+        // preview data is not show output
+        p[112] |= 0x80;
+        assert!(parse_sacn(&p).is_none());
+        // an Art-Net packet is not sACN
+        assert!(parse_sacn(b"Art-Net\0").is_none());
     }
 }

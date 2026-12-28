@@ -157,7 +157,7 @@ into *My Fixtures*. Scenes and chasers have no counterpart – the show lives as
   display) and the DIP switches side by side, output and MIDI notes; copy as text, *Save as PDF*
   (into `export/`, to pass on) or *Print* on A4.
 
-## Fixture test and Art-Net monitor
+## Fixture test and network monitor
 
 - **Faders** (*Live*): a moved fader is an override (the fader area glows yellow) and holds until
   MIDI arrives on that channel; the lock next to it keeps it even against MIDI. *Reset faders* /
@@ -171,10 +171,16 @@ into *My Fixtures*. Scenes and chasers have no counterpart – the show lives as
   turns red) – e.g. to pin a dimmer while checking colours. Switching test mode off drops them;
   your normal overrides underneath are back as they were. Faders show their state: yellow =
   override or locked, red = test value.
-- **Art-Net monitor** (tab): every Art-Net sender this computer sees, per universe, with packets per
-  second and a view of all 512 channels. Two senders on one universe are flagged in red.
+- **Network monitor** (tab): every DMX-over-IP sender this computer sees – **Art-Net** (UDP 6454) and
+  **sACN/E1.31** (UDP 5568, multicast universes 1–32 and unicast) – per universe, with protocol,
+  sender (IP:port; *this plugin* and *other program on this PC* are told apart by port), the sACN
+  source name and priority, packets per second and a view of all 512 channels. Several senders on one
+  universe: **red** with the channels they both claim, **yellow** if they don't overlap (fine only if
+  the node merges sources). *Mark overlaps* paints those channels red in the view. The output table
+  shows where each universe goes (Art-Net broadcast or fixed IP, sACN multicast, USB …). USB-DMX
+  between other programs and their adapters can't be seen on the network.
   *Memory* marks every channel that was ever above 0 – handy when a MIDI note
-  lands on the wrong channel. *Settings → Art-Net monitor* switches between the plain grid and *Phosphor* (default), drawn as an oscilloscope:
+  lands on the wrong channel. *Settings → Network monitor* switches between the plain grid and *Phosphor* (default), drawn as an oscilloscope:
   a CRT with afterglow and bloom in an instrument front – *INTENSITY* (faint trace up to blown out),
   *FOCUS* (sharp in the middle), *SCALE ILLUM* (graticule bulb), *MEMORY* / *CLEAR* buttons and a
   *CHANNEL* knob that steps through the channels and shows channel and value in its windows
@@ -228,7 +234,7 @@ Off on stop counts).
 | **Patch** | several named patches; *+ Add device* (My Fixtures or the library – one window with search); each line shows its MIDI notes; *Edit* opens its fixture; overlapping addresses in red; per-device names, addresses and custom notes |
 | **My Fixtures** | your own fixtures (channels, types, rest values, value ranges): new, from a template, in folders (e.g. per band), delete, export as QLC+ `.qxf` |
 | **Fixture Library** | ~1800 fixtures by manufacturer, searchable; add straight to the patch |
-| **Art-Net Monitor** | who sends Art-Net on the network, per universe, with all channel values |
+| **Network monitor** | who sends Art-Net or sACN on the network, per universe, with all channel values and overlaps |
 | **Settings** | node IP and node search, MIDI channel → universe/block, display, config folder |
 
 Size (50–200 %) and language are at the top right; resize the window at the grip in the
@@ -415,7 +421,7 @@ it – modified or not – must do so under the same license and include the sou
 | [Share Tech Mono](https://fonts.google.com/specimen/Share+Tech+Mono) | SIL OFL 1.1 | `assets/fonts/` – characters on the scope screen, embedded |
 | [Fira Sans](https://github.com/mozilla/Fira) SemiBold (Latin subset) | SIL OFL 1.1 | `assets/fonts/` – key labels, embedded |
 | [serialport-rs](https://github.com/serialport/serialport-rs) | MPL-2.0 | USB DMX via serial port (Enttec, FTDI) |
-| [socket2](https://github.com/rust-lang/socket2) | MIT / Apache-2.0 | Art-Net monitor (shared UDP port) |
+| [socket2](https://github.com/rust-lang/socket2) | MIT / Apache-2.0 | network monitor (shared UDP ports) |
 | [rusb](https://github.com/a1ien/rusb) / [libusb](https://libusb.info) | MIT / LGPL-2.1 | uDMX; libusb is built in |
 
 Every download has a `licenses/` folder with `THIRD-PARTY-LICENSES.txt`: the licence of each Rust crate in the

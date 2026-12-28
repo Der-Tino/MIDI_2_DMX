@@ -10,6 +10,11 @@ Only what changed for users – beta-to-beta back-and-forth is left out.
   „MIDI2DMX (Der-Tino)“, the files are `MIDI2DMX.clap` / `MIDI2DMX.vst3`. The plugin IDs stay the
   same, so REAPER projects keep loading it. **Delete the old `DMX Bridge.clap` / `.vst3`** – the
   same plugin twice confuses the host.
+- **Network monitor** (was Art-Net monitor): also listens for **sACN/E1.31** – with the sender's
+  source name and priority – and shows the protocol of every sender. Several senders on one
+  universe: red with the shared channels, yellow when they don't overlap; *Mark overlaps* paints them
+  red in the view. The output table says where each universe goes (broadcast, fixed IP, multicast,
+  USB). Our own packets coming back over loopback no longer show up as a second sender.
 - **Fades with poly aftertouch instead of CC lanes:** hold one note and draw its curve in the
   *Poly Aftertouch* lane – works on every slot and moves with the note. MIDI CCs no longer set
   values (only All Notes Off on stop counts). New switch *Settings → Listen for aftertouch*.

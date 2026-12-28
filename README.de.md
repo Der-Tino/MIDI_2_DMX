@@ -156,7 +156,7 @@ QLC+-Fixtures** nach *Meine Fixtures*. Szenen und Chaser gibt es hier nicht – 
   DIP-Schaltern nebeneinander, Ausgang und MIDI-Noten; als Text kopieren, *Als PDF speichern* (nach
   `export/`, zum Weiterschicken) oder auf A4 *Drucken*.
 
-## Lampentest und Art-Net-Monitor
+## Lampentest und Netzwerk-Monitor
 
 - **Fader** (*Live*): Ein bewegter Fader ist ein Override (der Fader-Bereich leuchtet gelb) und gilt,
   bis MIDI auf dem Kanal kommt; mit dem Schloss daneben bleibt er auch gegen MIDI stehen.
@@ -170,10 +170,16 @@ QLC+-Fixtures** nach *Meine Fixtures*. Szenen und Chaser gibt es hier nicht – 
   rot) – z. B. um einen Dimmer festzunageln, während du Farben prüfst. Testmodus aus = Testwerte weg;
   deine normalen Overrides darunter sind wieder wie vorher. Fader zeigen ihren Zustand: gelb =
   Override oder gesperrt, rot = Testwert.
-- **Art-Net-Monitor** (Tab): alle Art-Net-Sender, die dieser Rechner sieht, je Universum mit Paketen
-  pro Sekunde und allen 512 Kanälen. Zwei Sender auf einem Universum werden rot markiert.
+- **Netzwerk-Monitor** (Tab): alle DMX-über-IP-Sender, die dieser Rechner sieht – **Art-Net** (UDP 6454)
+  und **sACN/E1.31** (UDP 5568, Multicast-Universen 1–32 und Unicast) – je Universum mit Protokoll,
+  Sender (IP:Port; *dieses Plugin* und *anderes Programm auf diesem PC* werden am Port unterschieden),
+  sACN-Quellname und -Priorität, Paketen pro Sekunde und allen 512 Kanälen. Mehrere Sender auf einem
+  Universum: **rot** mit den Kanälen, die beide beanspruchen, **gelb** ohne Überschneidung (geht nur,
+  wenn der Node die Quellen zusammenführt). *Überschneidungen markieren* färbt diese Kanäle in der
+  Ansicht rot. Die Ausgangstabelle zeigt, wohin jedes Universum geht (Art-Net-Broadcast oder feste IP,
+  sACN-Multicast, USB …). USB-DMX anderer Programme an ihren Adaptern ist im Netz nicht sichtbar.
   *Memory* markiert jeden Kanal, der schon einmal über 0 war – praktisch, wenn
-  eine MIDI-Note auf dem falschen Kanal landet. *Einstellungen → Art-Net-Monitor → Phosphor* zeigt
+  eine MIDI-Note auf dem falschen Kanal landet. *Einstellungen → Netzwerk-Monitor → Phosphor* zeigt
   ihn wie ein Oszilloskop: Röhre mit Nachglühen und Überstrahlen in einer Messgeräte-Front – *INTENSITY*
   (schwache Spur bis überstrahlt), *FOCUS* (scharf in der Mitte), *SCALE ILLUM* (Rasterbeleuchtung),
   Tasten *MEMORY* / *CLEAR* und ein *CHANNEL*-Drehknopf, der rastend durch die Kanäle geht und Kanal
@@ -226,7 +232,7 @@ MIDI-CCs tragen keine Werte (nur All Notes Off beim Stop zählt).
 | **Patch** | mehrere benannte Patches; *+ Gerät hinzufügen* (Meine Fixtures oder Bibliothek – ein Fenster mit Suche); jede Zeile zeigt ihre MIDI-Noten; *Bearbeiten* öffnet ihre Fixture; Adress-Überschneidungen rot; Namen, Adressen und eigene Noten pro Gerät |
 | **Meine Fixtures** | eigene Fixtures (Kanäle, Typen, Ruhewerte, Wertebereiche): neu, aus Vorlage, in Ordnern (z. B. pro Band), löschen, als QLC+-`.qxf` exportieren |
 | **Fixture-Bibliothek** | ~1800 Geräte nach Herstellern, durchsuchbar; direkt zum Patch hinzufügen |
-| **Art-Net-Monitor** | wer im Netz Art-Net sendet, je Universum, mit allen Kanalwerten |
+| **Netzwerk-Monitor** | wer im Netz Art-Net oder sACN sendet, je Universum, mit allen Kanalwerten und Überschneidungen |
 | **Einstellungen** | Node-IP und Node-Suche, MIDI-Kanal → Universum/Block, Anzeige, Konfig-Ordner |
 
 Größe (50–200 %) und Sprache stellst du oben rechts ein; die Fenstergröße am Griff unten
@@ -404,7 +410,7 @@ es unter derselben Lizenz und mit Quellcode tun. Ohne jede Gewährleistung.
 
 Eingebundene Fremdkomponenten behalten ihre eigenen, GPL-kompatiblen Lizenzen:
 QLC+-Fixtures (Apache 2.0), NIH-plug (ISC, `vendor/nih_plug` ist eine angepasste Kopie), vst3-sys (GPLv3),
-`vendor/nih_plug_egui` (ISC), `vendor/egui-baseview` (MIT), Schriften Space Grotesk Bold, Share Tech Mono und Fira Sans SemiBold (alle SIL OFL 1.1) in `assets/fonts/`, serialport-rs (MPL-2.0), rusb (MIT) mit libusb (LGPL-2.1) für USB-DMX, socket2 (MIT / Apache-2.0) für den Art-Net-Monitor.
+`vendor/nih_plug_egui` (ISC), `vendor/egui-baseview` (MIT), Schriften Space Grotesk Bold, Share Tech Mono und Fira Sans SemiBold (alle SIL OFL 1.1) in `assets/fonts/`, serialport-rs (MPL-2.0), rusb (MIT) mit libusb (LGPL-2.1) für USB-DMX, socket2 (MIT / Apache-2.0) für den Netzwerk-Monitor.
 
 Jeder Download hat einen Ordner `licenses/` mit `THIRD-PARTY-LICENSES.txt`: der Lizenz jeder Rust-Bibliothek im Build
 (erzeugt von `tools/third_party_licenses.py`, das den Build auch stoppt, wenn eine Lizenz nicht zur
