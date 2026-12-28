@@ -2,7 +2,7 @@
 
 Only what changed for users – beta-to-beta back-and-forth is left out.
 
-## 1.3.0 (pre-release)
+## 1.3.0 (2026-12-28)
 
 ### New name and look
 - **MIDI2DMX by Der-Tino** is the new name of MIDI ArtNet Bridge / DMX Bridge: the plugin speaks

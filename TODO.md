@@ -145,3 +145,4 @@ Help
 - [ ] Easier fades in the timeline (originally: “pitch-shift-like” fades). Today: CC lanes
       and poly aftertouch. Possible: a fade/release time per channel in the fixture file.
 - [ ] RDM – out of scope for now
+- [ ] RDM (discovery, addressing, sensors) – planned for 1.4
