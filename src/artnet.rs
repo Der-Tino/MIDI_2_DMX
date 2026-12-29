@@ -138,6 +138,19 @@ fn run(shared: Arc<Shared>, params: Arc<BridgeParams>, stop: Arc<AtomicBool>) {
     // bypass: blackout for a moment, then silence
     let mut was_bypassed = false;
     let mut black_until: Option<Instant> = None;
+    // inputs (main instance) and the hand-over to the main instance (trigger instance)
+    let mut osc_in = crate::inputs::OscIn::default();
+    let mut osc_out = crate::inputs::OscOut::default();
+    let mut midi_devs = crate::inputs::MidiDevs::default();
+    let mut inputs = config::Inputs::default();
+    let mut net_routes = false;
+    // strobe channels on tempo: (buffer, slot, factor, strobe ranges)
+    let mut tempo_slots: Vec<(usize, usize, f32, Vec<config::Capability>)> = Vec::new();
+    // sACN per-channel priority (claim only patched channels), sent once a second
+    let mut sacn_per_channel = false;
+    let mut sacn_prio = 100u8;
+    let mut sacn_dd_time: [Option<Instant>; MAX_BUFS] = [None; MAX_BUFS];
+    let mut sacn_dd = crate::netout::sacn_header(&crate::netout::new_cid());
 
     while !stop.load(Relaxed) {
         let now = Instant::now();
@@ -174,6 +187,28 @@ fn run(shared: Arc<Shared>, params: Arc<BridgeParams>, stop: Arc<AtomicBool>) {
                 }
                 osc_last = vec![None; MAX_BUFS];
                 shared.apply_show(&show);
+                inputs = show.inputs.clone();
+                net_routes = inputs.routes.iter().any(|r| r.proto != config::InProto::Osc);
+                sacn_per_channel = show.sacn_per_channel;
+                sacn_prio = show.sacn_priority;
+                // the same CID for data and priority packets: receivers pair them per source
+                sacn_dd = sacn;
+                tempo_slots.clear();
+                for fx in &show.fixtures {
+                    let Some(b) = (0..MAX_BUFS).find(|&b| shared.buf_active[b].load(Relaxed) && shared.buf_universe[b].load(Relaxed) == fx.universe) else { continue };
+                    for &(c, f) in &fx.tempo {
+                        let Some(ch) = fx.channels.get(c) else { continue };
+                        let caps = if ch.caps.iter().any(|x| matches!(x.effect, config::Effect::Strobe { .. })) {
+                            ch.caps.clone()
+                        } else {
+                            config::default_shutter_caps()
+                        };
+                        let a = fx.slot(c);
+                        if a < DMX_SIZE {
+                            tempo_slots.push((b, a, f, caps));
+                        }
+                    }
+                }
                 if let Ok(mut g) = shared.show.lock() {
                     *g = Some(Arc::new(show));
                 }
@@ -194,6 +229,25 @@ fn run(shared: Arc<Shared>, params: Arc<BridgeParams>, stop: Arc<AtomicBool>) {
             }
         }
 
+        // ---- Eingänge / trigger instance ----
+        let trigger_mode = shared.inst.trigger.load(Relaxed);
+        if trigger_mode {
+            // a trigger instance sends no DMX: its hits go to the main instance on this computer
+            osc_in.reconcile(&shared, None);
+            midi_devs.close_all(&shared);
+            osc_out.drain(&shared, inputs.osc_port, &shared.instance().name);
+        } else {
+            osc_in.reconcile(&shared, Some((inputs.osc_external, inputs.osc_port)));
+            osc_in.poll(&shared);
+            midi_devs.reconcile(&shared, &inputs.midi_devices);
+            while shared.ring.pop().is_some() {}
+            // Art-Net/sACN input routes read through the monitor's listener: keep it running
+            if net_routes && now.duration_since(mon_keep).as_secs_f32() >= 1.0 {
+                mon_keep = now;
+                let _ = crate::monitor::touch();
+            }
+        }
+
         // ---- Senden ----
         let mut failed = false;
         // bypass: first ~0.6 s of blackout (all dimmers to 0, so the fixtures go dark instead of
@@ -204,7 +258,7 @@ fn run(shared: Arc<Shared>, params: Arc<BridgeParams>, stop: Arc<AtomicBool>) {
         }
         was_bypassed = bypassed;
         let blacking = bypassed && black_until.is_some_and(|t| now < t);
-        let enabled = shared.out_on.load(Relaxed) && (!bypassed || blacking);
+        let enabled = !trigger_mode && shared.out_on.load(Relaxed) && (!bypassed || blacking);
         usb.set_paused(!enabled);
         if let Some(o) = ola.as_ref() {
             o.set_paused(!enabled);
@@ -220,13 +274,31 @@ fn run(shared: Arc<Shared>, params: Arc<BridgeParams>, stop: Arc<AtomicBool>) {
         if enabled {
             let master = if blacking { 0.0 } else { shared.effective_master() };
 
+            let bpm = crate::inputs::bpm(&shared, inputs.fixed_bpm);
             for b in 0..MAX_BUFS {
                 if !shared.buf_active[b].load(Relaxed) {
+                    continue;
+                }
+                // a universe that only an input route fills: only while input arrives
+                if shared.buf_input_only[b].load(Relaxed) && !shared.input_live(b) {
                     continue;
                 }
                 for (a, out) in frame.iter_mut().enumerate() {
                     *out = shared.output_value(b, a, master);
                 }
+                // strobe on tempo: while the note is held, the value that flashes at tempo × factor
+                if let Some(bpm) = bpm {
+                    for (tb, a, f, caps) in tempo_slots.iter().filter(|x| x.0 == b) {
+                        let (tb, a) = (*tb, *a);
+                        let held = shared.values[tb][a].load(Relaxed);
+                        if held > 0 && held != shared.rest[tb][a].load(Relaxed) && !shared.has_override(tb, a) {
+                            if let Some(v) = config::strobe_value_for(caps, bpm / 60.0 * f) {
+                                frame[a] = v;
+                            }
+                        }
+                    }
+                }
+                shared.merge_input(b, &mut frame);
                 let uni = shared.buf_universe[b].load(Relaxed);
                 if bg_mon {
                     crate::monitor::note_internal(uni, &frame);
@@ -256,12 +328,18 @@ fn run(shared: Arc<Shared>, params: Arc<BridgeParams>, stop: Arc<AtomicBool>) {
                     }
                 }
 
-                // Art-Net: keep-alive at the refresh rate, changes right away (max ~44 Hz)
+                // Art-Net: keep-alive at the refresh rate, changes right away (max ~44 Hz).
+                // "changes only" on all network outputs of this universe: keep-alive once a second
+                let net_cfg: Vec<&config::OutputCfg> = outputs
+                    .iter()
+                    .filter(|o| o.universe == uni && matches!(o.kind, config::OutKind::ArtNet(_) | config::OutKind::Sacn(_)))
+                    .collect();
+                let keep = if !net_cfg.is_empty() && net_cfg.iter().all(|o| o.changes_only) { Duration::from_secs(1) } else { refresh };
                 let due = match last_time[b] {
                     None => true,
                     Some(t) => {
                         let el = now.duration_since(t);
-                        el >= refresh || (el >= MIN_INTERVAL && frame != last_frame[b])
+                        el >= keep || (el >= MIN_INTERVAL && frame != last_frame[b])
                     }
                 };
                 if !due {
@@ -277,6 +355,20 @@ fn run(shared: Arc<Shared>, params: Arc<BridgeParams>, stop: Arc<AtomicBool>) {
                     let config::OutKind::Sacn(ip) = k else { continue };
                     let su = crate::netout::sacn_universe(uni);
                     let dest = SocketAddrV4::new(ip.unwrap_or(crate::netout::sacn_multicast(su)), crate::netout::SACN_PORT);
+                    // per-channel priority: patched channels get ours, the rest 0 = "not ours"
+                    if sacn_per_channel && sacn_dd_time[b].map_or(true, |t| now.duration_since(t) >= Duration::from_secs(1)) {
+                        sacn_dd_time[b] = Some(now);
+                        let mut pr = [0u8; DMX_SIZE];
+                        for (a, p) in pr.iter_mut().enumerate() {
+                            if shared.is_patched(b, a) {
+                                *p = sacn_prio.max(1);
+                            }
+                        }
+                        sacn_seq[b] = sacn_seq[b].wrapping_add(1);
+                        crate::netout::sacn_fill(&mut sacn_dd, sacn_seq[b], su, &pr);
+                        sacn_dd[125] = 0xDD;
+                        let _ = sock.send_to(&sacn_dd, dest);
+                    }
                     sacn_seq[b] = sacn_seq[b].wrapping_add(1);
                     crate::netout::sacn_fill(&mut sacn, sacn_seq[b], su, &frame);
                     match sock.send_to(&sacn, dest) {

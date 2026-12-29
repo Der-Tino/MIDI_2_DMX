@@ -354,6 +354,13 @@ fn record(m: &Monitor, proto: Proto, ip: Ipv4Addr, port: u16, universe: u16, dat
     } else {
         ip
     };
+    // input routes of main instances (never our own packets – that would be a loop)
+    let own = is_own_port(port) && is_own(m, ip);
+    let inproto = match proto {
+        Proto::ArtNet => crate::config::InProto::ArtNet,
+        Proto::Sacn => crate::config::InProto::Sacn,
+    };
+    crate::inputs::feed_network(inproto, own, universe, data);
     let Ok(mut v) = m.sources.lock() else { return };
     let now = Instant::now();
     let s = match v.iter_mut().position(|s| s.proto == proto && s.ip == ip && s.port == port && s.universe == universe) {

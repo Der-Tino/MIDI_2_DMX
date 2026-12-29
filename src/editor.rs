@@ -6841,6 +6841,7 @@ fn add_device_window(ctx: &egui::Context, show: &Show, shared: &Shared, st: &mut
                             notes: Vec::new(),
                             group: String::new(),
                             stage: 0,
+                            tempo: Vec::new(),
                         });
                         added = Some(tf!("„{}“ ab Adresse {address} hinzugefügt – Speichern nicht vergessen", "“{}” added at address {address} – don't forget to save", ti.ft.name));
                     }
@@ -7846,6 +7847,7 @@ fn library_detail(
                 notes: Vec::new(),
                 group: String::new(),
                 stage: 0,
+                tempo: Vec::new(),
             });
             let r = config::write_patch(&show.dir, &config::patch_path(&show.dir, &show.patch_name), &st.patch, &st.groups);
             if r.is_ok() {
@@ -8130,7 +8132,7 @@ fn outputs_section(ui: &mut egui::Ui, show: &Show, shared: &Arc<Shared>, st: &mu
                         }
                         (Some(i), k) => s.outputs[i].kind = k.clone(),
                         (None, OutKind::ArtNet(None)) => {}
-                        (None, k) => s.outputs.push(OutputCfg { universe: u, kind: k.clone() }),
+                        (None, k) => s.outputs.push(OutputCfg { universe: u, kind: k.clone(), changes_only: false }),
                     }
                 }
             }

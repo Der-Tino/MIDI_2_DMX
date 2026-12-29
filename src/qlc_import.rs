@@ -229,7 +229,7 @@ pub fn import_workspace(dir: &Path, path: &Path, current: &Settings) -> Result<R
                         continue;
                     }
                 };
-                outputs.push(OutputCfg { universe: ours, kind });
+                outputs.push(OutputCfg { universe: ours, kind, changes_only: false });
             }
             uni_map.insert(id, ours);
         }
@@ -267,6 +267,7 @@ pub fn import_workspace(dir: &Path, path: &Path, current: &Settings) -> Result<R
                 notes: Vec::new(),
                 group: String::new(),
                 stage: 0,
+                tempo: Vec::new(),
             });
             widths.push(channels);
             continue;
@@ -317,6 +318,7 @@ pub fn import_workspace(dir: &Path, path: &Path, current: &Settings) -> Result<R
             notes: Vec::new(),
             group: String::new(),
             stage: 0,
+            tempo: Vec::new(),
         });
         widths.push(channels);
     }

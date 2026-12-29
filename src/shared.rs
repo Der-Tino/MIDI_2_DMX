@@ -9,7 +9,7 @@ use std::sync::atomic::{
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, RwLock};
 
-use crate::config::{LinkSrc, Show, BLOCK_SIZE, DMX_SIZE};
+use crate::config::{InputRoute, LinkSrc, MergeMode, Show, BLOCK_SIZE, DMX_SIZE};
 
 /// Source of a linked slot, resolved to buffers
 #[derive(Clone, Copy, Debug)]
@@ -110,7 +110,41 @@ pub struct Shared {
 
     /// REAPER API (only when running as CLAP inside REAPER)
     pub reaper: std::sync::OnceLock<crate::reaper::Reaper>,
+
+    // ---- instance (main / trigger) and audio trigger ----
+    pub inst: crate::inputs::Live,
+    /// the same as text-able struct, for the window
+    pub inst_cfg: Mutex<crate::inputs::InstanceCfg>,
+    /// trigger instance: events for the main instance (audio thread → sender thread)
+    pub ring: crate::inputs::Ring,
+
+    // ---- tempo from the host ----
+    pub tempo_bits: AtomicU32,
+    /// numerator << 8 | denominator, 0 = unknown
+    pub time_sig: AtomicU32,
+    pub beat_bits: AtomicU64,
+    pub transport_playing: AtomicBool,
+
+    // ---- inputs ----
+    /// DMX from an input route per slot (TEST_NONE = nothing), when it came, and its rule
+    inp: [Row<AtomicU16>; MAX_BUFS],
+    inp_ms: [AtomicU64; MAX_BUFS],
+    inp_mode: [AtomicU8; MAX_BUFS],
+    /// slot belongs to a patched fixture (pass-through leaves those alone)
+    patched: [Row<AtomicBool>; MAX_BUFS],
+    /// buffer only exists for an input route (no MIDI channel): sent only while input arrives
+    pub buf_input_only: [AtomicBool; MAX_BUFS],
+    pub routes: RwLock<Vec<InputRoute>>,
+    pub has_routes: AtomicBool,
+    pub osc_status: Mutex<String>,
+    /// (wanted name, open?, status text)
+    pub midi_dev_status: Mutex<Vec<(String, bool, String)>>,
+    /// trigger instances / OSC senders seen by this main instance
+    pub sources_seen: Mutex<Vec<crate::inputs::SourceSeen>>,
 }
+
+/// An input that stays quiet this long no longer counts
+pub const INPUT_TIMEOUT_MS: u64 = 3000;
 
 impl Default for Shared {
     fn default() -> Self {
@@ -151,6 +185,23 @@ impl Default for Shared {
             sender_restarts: AtomicU32::new(0),
             usb_status: Mutex::new(Vec::new()),
             reaper: std::sync::OnceLock::new(),
+            inst: Default::default(),
+            inst_cfg: Mutex::new(Default::default()),
+            ring: Default::default(),
+            tempo_bits: AtomicU32::new(0),
+            time_sig: AtomicU32::new(0),
+            beat_bits: AtomicU64::new(0),
+            transport_playing: AtomicBool::new(false),
+            inp: std::array::from_fn(|_| row(|| AtomicU16::new(TEST_NONE))),
+            inp_ms: std::array::from_fn(|_| AtomicU64::new(0)),
+            inp_mode: std::array::from_fn(|_| AtomicU8::new(0)),
+            patched: std::array::from_fn(|_| row(|| AtomicBool::new(false))),
+            buf_input_only: std::array::from_fn(|_| AtomicBool::new(false)),
+            routes: RwLock::new(Vec::new()),
+            has_routes: AtomicBool::new(false),
+            osc_status: Mutex::new(String::new()),
+            midi_dev_status: Mutex::new(Vec::new()),
+            sources_seen: Mutex::new(Vec::new()),
         }
     }
 }
@@ -538,13 +589,29 @@ impl Shared {
                 unis.push(t.universe);
             }
         }
+        let midi_unis = unis.len();
+        // universes that only an input route fills get a buffer too (sent while input arrives)
+        for r in &show.inputs.routes {
+            if !unis.contains(&r.universe) && unis.len() < MAX_BUFS {
+                unis.push(r.universe);
+            }
+        }
+        if let Ok(mut g) = self.routes.write() {
+            *g = show.inputs.routes.clone();
+        }
+        self.has_routes.store(!show.inputs.routes.is_empty(), Relaxed);
 
         for b in 0..MAX_BUFS {
             match unis.get(b) {
                 Some(&u) => {
+                    if self.buf_universe[b].load(Relaxed) != u || !self.buf_active[b].load(Relaxed) {
+                        self.inp_ms[b].store(0, Relaxed);
+                    }
                     self.buf_universe[b].store(u, Relaxed);
+                    self.buf_input_only[b].store(b >= midi_unis, Relaxed);
                     let old = keep.get(&u);
                     for a in 0..DMX_SIZE {
+                        self.patched[b][a].store(show.lookup(u, a).is_some(), Relaxed);
                         let (rest, inten) = show.slot_info(u, a);
                         self.rest[b][a].store(rest, Relaxed);
                         self.intensity[b][a].store(inten, Relaxed);
@@ -629,6 +696,70 @@ impl Shared {
         if let Ok(mut g) = self.links.write() {
             *g = map;
         }
+    }
+
+    /// Values from an input route for our universe `uni`, starting at slot `offset`
+    pub fn feed_input(&self, uni: u16, mode: MergeMode, offset: usize, data: &[u8]) {
+        let Some(b) = (0..MAX_BUFS).find(|&b| self.buf_active[b].load(Relaxed) && self.buf_universe[b].load(Relaxed) == uni) else {
+            return;
+        };
+        for (i, v) in data.iter().enumerate() {
+            if let Some(x) = self.inp[b].get(offset + i) {
+                x.store(*v as u16, Relaxed);
+            }
+        }
+        self.inp_mode[b].store(mode as u8, Relaxed);
+        self.inp_ms[b].store(crate::inputs::now_ms(), Relaxed);
+    }
+
+    /// Is an input arriving on this buffer right now?
+    pub fn input_live(&self, b: usize) -> bool {
+        let t = self.inp_ms[b].load(Relaxed);
+        t > 0 && crate::inputs::now_ms().saturating_sub(t) < INPUT_TIMEOUT_MS
+    }
+
+    /// Merge the input of buffer `b` into a computed frame (sender thread)
+    pub fn merge_input(&self, b: usize, frame: &mut [u8; DMX_SIZE]) {
+        if !self.input_live(b) {
+            return;
+        }
+        let mode = match self.inp_mode[b].load(Relaxed) {
+            0 => MergeMode::Htp,
+            1 => MergeMode::Input,
+            _ => MergeMode::Fill,
+        };
+        for (a, out) in frame.iter_mut().enumerate() {
+            let v = self.inp[b][a].load(Relaxed);
+            if v == TEST_NONE {
+                continue;
+            }
+            let v = v as u8;
+            match mode {
+                MergeMode::Htp => *out = (*out).max(v),
+                MergeMode::Input => *out = v,
+                MergeMode::Fill => {
+                    if !self.patched[b][a].load(Relaxed) {
+                        *out = v
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn is_patched(&self, b: usize, a: usize) -> bool {
+        self.patched[b][a].load(Relaxed)
+    }
+
+    /// Instance settings: into the atomics for the audio thread and the struct for the window
+    pub fn set_instance(&self, c: &crate::inputs::InstanceCfg) {
+        self.inst.set(c);
+        if let Ok(mut g) = self.inst_cfg.lock() {
+            *g = c.clone();
+        }
+    }
+
+    pub fn instance(&self) -> crate::inputs::InstanceCfg {
+        self.inst_cfg.lock().map(|g| g.clone()).unwrap_or_default()
     }
 
     pub fn set_net_error(&self, e: Option<String>) {

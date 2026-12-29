@@ -443,6 +443,8 @@ pub struct PatchedFixture {
     pub group: String,
     /// place on the stage view (0 = not placed, see STAGE_POS)
     pub stage: u8,
+    /// (channel index, factor): strobe channels that follow the tempo
+    pub tempo: Vec<(usize, f32)>,
 }
 
 impl PatchedFixture {
@@ -503,6 +505,10 @@ pub struct Show {
     pub midi: [Option<MidiTarget>; 16],
     /// Ausgänge je Universum (leer = alles per Art-Net an artnet_ip)
     pub outputs: Vec<OutputCfg>,
+    /// inputs: OSC from other devices, MIDI devices, Art-Net/sACN routes (see [`Inputs`])
+    pub inputs: Inputs,
+    /// sACN: claim only the patched channels (per-channel priority, start code 0xDD)
+    pub sacn_per_channel: bool,
     /// MIDI-Kanal (0-basiert) für Gruppen, None = aus
     pub group_channel: Option<u8>,
     /// Gruppen des aktiven Patches
@@ -546,6 +552,49 @@ pub struct PatchEntry {
     pub group: String,
     /// place on the stage view (0 = not placed, 1–9 see STAGE_POS); set for a whole group in the UI
     pub stage: u8,
+    /// strobe channels that follow the DAW tempo (for every device of the line)
+    pub tempo: Vec<TempoSync>,
+}
+
+/// A strobe channel that follows the tempo: while its note is held, the plugin sets the value
+/// that makes the fixture flash at tempo × factor (from the channel's strobe ranges)
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TempoSync {
+    /// channel of the fixture mode, 0-based
+    pub channel: u16,
+    /// flashes per beat: 0.25 … 4, 1.5 = triplet eighths, 3 = triplet sixteenths
+    pub factor: f32,
+}
+
+/// The factors offered in the UI: (value, label)
+pub const TEMPO_FACTORS: [(f32, &str); 8] = [
+    (0.25, "¼ (1/1)"),
+    (0.5, "½ (1/2)"),
+    (1.0, "1 (1/4)"),
+    (1.5, "1,5 (1/8 T)"),
+    (2.0, "2 (1/8)"),
+    (3.0, "3 (1/16 T)"),
+    (4.0, "4 (1/16)"),
+    (8.0, "8 (1/32)"),
+];
+
+/// DMX value that makes a strobe channel flash at `hz`: the strobe range that holds `hz`, else
+/// the closest end of any strobe range. None = the channel has no strobe range at all.
+pub fn strobe_value_for(caps: &[Capability], hz: f32) -> Option<u8> {
+    if let Some(v) = caps.iter().find_map(|c| c.value_for_hz(hz)) {
+        return Some(v);
+    }
+    let mut best: Option<(f32, u8)> = None;
+    for c in caps {
+        let Effect::Strobe { from, to, .. } = c.effect else { continue };
+        for (f, v) in [(from, if from <= to { c.min } else { c.max }), (to, if from <= to { c.max } else { c.min })] {
+            let d = (f - hz).abs();
+            if best.map_or(true, |(bd, _)| d < bd) {
+                best = Some((d, v));
+            }
+        }
+    }
+    best.map(|(_, v)| v)
 }
 
 /// Places on the stage view: file key, (German, English) label. Index + 1 = PatchEntry.stage.
@@ -705,8 +754,128 @@ pub struct Settings {
     pub aftertouch_input: bool,
     pub midi: [Option<MidiTarget>; 16],
     pub outputs: Vec<OutputCfg>,
+    pub inputs: Inputs,
+    pub sacn_per_channel: bool,
     /// MIDI channel (0-based) for groups, None = off
     pub group_channel: Option<u8>,
+}
+
+/// Default UDP port of the OSC input – also where trigger instances deliver their hits
+pub const OSC_IN_PORT: u16 = 7770;
+
+/// Everything that comes in besides the host's MIDI
+#[derive(Clone, Debug, PartialEq)]
+pub struct Inputs {
+    /// OSC from other devices/apps (TouchOSC, QLC+, consoles). Off: only this computer
+    /// (trigger instances) may send to the port.
+    pub osc_external: bool,
+    pub osc_port: u16,
+    /// MIDI devices opened directly (name or part of the name), besides the DAW's MIDI
+    pub midi_devices: Vec<String>,
+    /// DMX from the network merged into our universes
+    pub routes: Vec<InputRoute>,
+    /// tempo for strobes on tempo: None = from the DAW, else fixed BPM
+    pub fixed_bpm: Option<f32>,
+}
+
+impl Default for Inputs {
+    fn default() -> Self {
+        Self { osc_external: false, osc_port: OSC_IN_PORT, midi_devices: Vec::new(), routes: Vec::new(), fixed_bpm: None }
+    }
+}
+
+/// Where an input route takes its DMX from
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum InProto {
+    ArtNet,
+    Sacn,
+    /// OSC `/<universe>/dmx/<channel>` (float 0–1, as QLC+ sends it)
+    Osc,
+}
+
+/// How a route's values meet ours
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MergeMode {
+    /// the higher value wins, per channel
+    Htp,
+    /// the input wins wherever it sends something (LTP-like)
+    Input,
+    /// pass-through: the input only fills the channels we have not patched
+    Fill,
+}
+
+impl MergeMode {
+    pub const ALL: [MergeMode; 3] = [MergeMode::Htp, MergeMode::Input, MergeMode::Fill];
+    pub fn key(self) -> &'static str {
+        match self {
+            MergeMode::Htp => "htp",
+            MergeMode::Input => "vorrang",
+            MergeMode::Fill => "durchreichen",
+        }
+    }
+    pub fn label(self) -> &'static str {
+        match self {
+            MergeMode::Htp => t("HTP – höchster Wert", "HTP – highest value"),
+            MergeMode::Input => t("Eingang hat Vorrang", "Input wins"),
+            MergeMode::Fill => t("Durchreichen – nur ungepatchte Kanäle", "Pass-through – unpatched channels only"),
+        }
+    }
+}
+
+/// "eingang <our universe> = artnet|sacn|osc <their universe> [htp|vorrang|durchreichen]"
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InputRoute {
+    /// our universe the values go into
+    pub universe: u16,
+    pub proto: InProto,
+    /// their universe as we count it (sACN: sACN number − 1, as the monitor stores it)
+    pub src_universe: u16,
+    pub mode: MergeMode,
+}
+
+impl InputRoute {
+    /// The universe as the user sees it for this protocol (sACN counts from 1)
+    pub fn src_display(&self) -> u16 {
+        match self.proto {
+            InProto::Sacn => self.src_universe + 1,
+            _ => self.src_universe,
+        }
+    }
+
+    pub fn to_text(&self) -> String {
+        let p = match self.proto {
+            InProto::ArtNet => "artnet",
+            InProto::Sacn => "sacn",
+            InProto::Osc => "osc",
+        };
+        format!("{p} {} {}", self.src_display(), self.mode.key())
+    }
+
+    pub fn parse(universe: u16, v: &str) -> Result<InputRoute, String> {
+        let w: Vec<String> = v.split_whitespace().map(|x| x.to_lowercase()).collect();
+        let proto = match w.first().map(String::as_str) {
+            Some("artnet" | "art-net") => InProto::ArtNet,
+            Some("sacn" | "e131" | "e1.31") => InProto::Sacn,
+            Some("osc") => InProto::Osc,
+            _ => return Err(t("Eingang: artnet, sacn oder osc erwartet", "input: expected artnet, sacn or osc").into()),
+        };
+        let n: u16 = w
+            .get(1)
+            .and_then(|x| x.parse().ok())
+            .ok_or_else(|| t("Eingang: Universum fehlt", "input: universe missing").to_string())?;
+        let src_universe = match proto {
+            InProto::Sacn if n == 0 => return Err(t("sACN-Universen beginnen bei 1", "sACN universes start at 1").into()),
+            InProto::Sacn => n - 1,
+            _ => n,
+        };
+        let mode = match w.get(2).map(String::as_str) {
+            None | Some("htp") => MergeMode::Htp,
+            Some("vorrang" | "input" | "ltp") => MergeMode::Input,
+            Some("durchreichen" | "fill" | "passthrough" | "pass-through") => MergeMode::Fill,
+            Some(x) => return Err(tf!("Eingang: Regel '{x}' unbekannt (htp, vorrang, durchreichen)", "input: rule '{x}' unknown (htp, input, fill)")),
+        };
+        Ok(InputRoute { universe, proto, src_universe, mode })
+    }
 }
 
 /// Where a universe goes
@@ -833,7 +1002,13 @@ impl OutKind {
 pub struct OutputCfg {
     pub universe: u16,
     pub kind: OutKind,
+    /// network outputs: send only when something changes, plus a keep-alive once a second
+    /// (less traffic for WLAN nodes; a lost packet stays wrong up to a second)
+    pub changes_only: bool,
 }
+
+/// Word at the end of an output line for [`OutputCfg::changes_only`]
+pub const CHANGES_ONLY_WORDS: [&str; 4] = ["nur-änderungen", "nur-aenderungen", "changes-only", "changes"];
 
 /// Outputs of one universe: the configured ones, or Art-Net to the default target
 pub fn outputs_for(outputs: &[OutputCfg], universe: u16) -> Vec<OutKind> {
@@ -860,6 +1035,8 @@ impl Show {
             aftertouch_input: self.aftertouch_input,
             midi: self.midi,
             outputs: self.outputs.clone(),
+            inputs: self.inputs.clone(),
+            sacn_per_channel: self.sacn_per_channel,
             group_channel: self.group_channel,
         }
     }
@@ -977,6 +1154,8 @@ impl Show {
             aftertouch_input: true,
             midi: default_midi_map(),
             outputs: Vec::new(),
+            inputs: Inputs::default(),
+            sacn_per_channel: false,
             group_channel: None,
             groups: Vec::new(),
             fixtures: Vec::new(),
@@ -1742,6 +1921,48 @@ fn parse_config(show: &mut Show, text: &str) {
                 Some(b) => show.aftertouch_input = b,
                 None => show.msg(Level::Error, tf!("config.txt Zeile {ln}: 'an' oder 'aus' erwartet", "config.txt line {ln}: expected 'on' or 'off'")),
             },
+            "osc_eingang" | "osc_input" => match parse_bool(v) {
+                Some(b) => show.inputs.osc_external = b,
+                None => show.msg(Level::Error, tf!("config.txt Zeile {ln}: 'an' oder 'aus' erwartet", "config.txt line {ln}: expected 'on' or 'off'")),
+            },
+            "osc_port" => match v.parse::<u16>() {
+                Ok(p) if p >= 1024 => show.inputs.osc_port = p,
+                _ => show.msg(Level::Error, tf!("config.txt Zeile {ln}: osc_port 1024–65535", "config.txt line {ln}: osc_port 1024–65535")),
+            },
+            "midi_gerät" | "midi_geraet" | "midi_device" => {
+                if !v.is_empty() && !show.inputs.midi_devices.iter().any(|d| d == v) {
+                    show.inputs.midi_devices.push(v.to_string());
+                }
+            }
+            "tempo" => {
+                if v.eq_ignore_ascii_case("daw") || v.eq_ignore_ascii_case("host") {
+                    show.inputs.fixed_bpm = None;
+                } else {
+                    match v.replace(',', ".").trim_end_matches("bpm").trim().parse::<f32>() {
+                        Ok(b) if (20.0..=400.0).contains(&b) => show.inputs.fixed_bpm = Some(b),
+                        _ => show.msg(Level::Error, tf!("config.txt Zeile {ln}: tempo = daw oder 20–400", "config.txt line {ln}: tempo = daw or 20–400")),
+                    }
+                }
+            }
+            "sacn_nur_gepatcht" | "sacn_patched_only" => match parse_bool(v) {
+                Some(b) => show.sacn_per_channel = b,
+                None => show.msg(Level::Error, tf!("config.txt Zeile {ln}: 'an' oder 'aus' erwartet", "config.txt line {ln}: expected 'on' or 'off'")),
+            },
+            _ if key.starts_with("eingang") || key.starts_with("input") => {
+                let num = key
+                    .trim_start_matches("eingang")
+                    .trim_start_matches("input")
+                    .trim()
+                    .trim_start_matches(['_', ' '])
+                    .parse::<u16>();
+                match num {
+                    Ok(u) if u <= MAX_UNIVERSE => match InputRoute::parse(u, v) {
+                        Ok(r) => show.inputs.routes.push(r),
+                        Err(e) => show.msg(Level::Error, tf!("config.txt Zeile {ln}: {e}", "config.txt line {ln}: {e}")),
+                    },
+                    _ => show.msg(Level::Error, tf!("config.txt Zeile {ln}: 'eingang <universum> = …' erwartet", "config.txt line {ln}: expected 'input <universe> = …'")),
+                }
+            }
             // the old group channel is gone – ignore the line of older config files
             "gruppen_kanal" | "gruppenkanal" | "group_channel" => {}
             _ if key.starts_with("ausgang") || key.starts_with("output") => {
@@ -1751,8 +1972,13 @@ fn parse_config(show: &mut Show, text: &str) {
                     .trim()
                     .trim_start_matches(['_', ' '])
                     .parse::<u16>();
+                let lower = v.to_lowercase();
+                let (v, changes_only) = match CHANGES_ONLY_WORDS.iter().find(|w| lower.ends_with(*w)) {
+                    Some(w) => (v[..v.len() - w.len()].trim(), true),
+                    None => (v, false),
+                };
                 match (num, OutKind::parse(v)) {
-                    (Ok(u), Ok(kind)) if u <= MAX_UNIVERSE => show.outputs.push(OutputCfg { universe: u, kind }),
+                    (Ok(u), Ok(kind)) if u <= MAX_UNIVERSE => show.outputs.push(OutputCfg { universe: u, kind, changes_only }),
                     (Ok(_), Err(e)) => show.msg(Level::Error, tf!("config.txt Zeile {ln}: {e}", "config.txt line {ln}: {e}")),
                     _ => show.msg(
                         Level::Error,
@@ -2032,6 +2258,7 @@ fn parse_patch(show: &mut Show, text: &str, types: &HashMap<String, TypeInfo>) {
         let mut notes: Vec<NoteOverride> = Vec::new();
         let mut group = String::new();
         let mut stage: u8 = 0;
+        let mut tempo: Vec<TempoSync> = Vec::new();
         for extra in parts.iter().skip(4).filter(|s| !s.is_empty()) {
             if let Some((k, v)) = extra.split_once('=') {
                 let v = v.trim();
@@ -2059,6 +2286,23 @@ fn parse_patch(show: &mut Show, text: &str, types: &HashMap<String, TypeInfo>) {
                         stage = stage_from_key(v);
                         if stage == 0 && !v.trim().is_empty() {
                             show.msg(Level::Warn, tf!("patch.txt Zeile {ln}: Bühnenplatz '{v}' unbekannt (ignoriert)", "patch.txt line {ln}: stage place '{v}' unknown (ignored)"));
+                        }
+                    }
+                    // strobe channels on tempo: channel:factor, e.g. "6:1, 7:0.5"
+                    "tempo" => {
+                        for item in v.split(',').map(str::trim).filter(|x| !x.is_empty()) {
+                            let parsed = item.split_once(':').and_then(|(c, f)| {
+                                let c = c.trim().parse::<u16>().ok().filter(|x| *x >= 1)?;
+                                let f = f.trim().replace(',', ".").parse::<f32>().ok().filter(|x| *x > 0.0 && *x <= 16.0)?;
+                                Some(TempoSync { channel: c - 1, factor: f })
+                            });
+                            match parsed {
+                                Some(x) => tempo.push(x),
+                                None => show.msg(
+                                    Level::Error,
+                                    tf!("patch.txt Zeile {ln}: Tempo '{item}' ungültig (Kanal:Faktor)", "patch.txt line {ln}: tempo '{item}' invalid (channel:factor)"),
+                                ),
+                            }
                         }
                     }
                     // own notes: device.channel=MIDI channel:note, e.g. "1.2=1:40, 2.2=1:41"
@@ -2118,6 +2362,7 @@ fn parse_patch(show: &mut Show, text: &str, types: &HashMap<String, TypeInfo>) {
             notes: notes.clone(),
             group: group.clone(),
             stage,
+            tempo: tempo.clone(),
         });
 
         let Some(ft) = types.get(&tid).map(|t| &t.ft) else {
@@ -2209,6 +2454,7 @@ fn parse_patch(show: &mut Show, text: &str, types: &HashMap<String, TypeInfo>) {
                 has_dimmer,
                 group: group.clone(),
                 stage,
+                tempo: tempo.iter().map(|x| (x.channel as usize, x.factor)).filter(|(c, _)| *c < mode.channels.len()).collect(),
             });
         }
     }
@@ -2485,6 +2731,10 @@ pub fn write_patch(dir: &Path, path: &Path, entries: &[PatchEntry], groups: &[Gr
         if !own_notes.is_empty() {
             line.push_str(&format!(" | {}={}", t("noten", "notes"), own_notes.join(", ")));
         }
+        if !e.tempo.is_empty() {
+            let txt: Vec<String> = e.tempo.iter().map(|x| format!("{}:{}", x.channel + 1, fmt_num(x.factor))).collect();
+            line.push_str(&format!(" | tempo={}", txt.join(", ")));
+        }
         let addrs: Vec<Option<u16>> = e.addresses.iter().take(e.count).copied().collect();
         if addrs.iter().any(|a| a.is_some()) {
             let txt: Vec<String> = addrs.iter().map(|a| a.map_or("-".to_string(), |a| a.to_string())).collect();
@@ -2612,7 +2862,39 @@ pub fn write_config(dir: &Path, s: &Settings) -> Result<(), String> {
     let mut outs = s.outputs.clone();
     outs.sort_by_key(|o| o.universe);
     for o in &outs {
-        out.push_str(&format!("{} {} = {}\n", t("ausgang", "output"), o.universe, o.kind.to_text()));
+        let extra = if o.changes_only { format!(" {}", t("nur-änderungen", "changes-only")) } else { String::new() };
+        out.push_str(&format!("{} {} = {}{extra}\n", t("ausgang", "output"), o.universe, o.kind.to_text()));
+    }
+    out.push_str(t(
+        "\n# sACN: nur die gepatchten Kanäle beanspruchen (Priorität pro Kanal, nicht jeder Empfänger kann das)\n",
+        "\n# sACN: claim only the patched channels (per-channel priority, not every receiver supports it)\n",
+    ));
+    out.push_str(&format!("sacn_nur_gepatcht = {}\n", if s.sacn_per_channel { t("an", "on") } else { t("aus", "off") }));
+    out.push_str(t(
+        "\n# Eingänge. OSC von anderen Geräten (aus = nur dieser Rechner, z. B. Trigger-Instanzen)\n",
+        "\n# Inputs. OSC from other devices (off = this computer only, e.g. trigger instances)\n",
+    ));
+    out.push_str(&format!(
+        "osc_eingang = {}\nosc_port = {}\n",
+        if s.inputs.osc_external { t("an", "on") } else { t("aus", "off") },
+        s.inputs.osc_port
+    ));
+    out.push_str(t("# Tempo für Strobes im Takt: daw = aus der DAW, sonst feste BPM\n", "# Tempo for strobes on tempo: daw = from the DAW, else fixed BPM\n"));
+    out.push_str(&format!("tempo = {}\n", s.inputs.fixed_bpm.map_or("daw".to_string(), fmt_num)));
+    if !s.inputs.midi_devices.is_empty() {
+        out.push_str(t("# MIDI-Geräte, direkt geöffnet (Name oder Teil davon)\n", "# MIDI devices, opened directly (name or part of it)\n"));
+        for d in &s.inputs.midi_devices {
+            out.push_str(&format!("midi_gerät = {d}\n"));
+        }
+    }
+    if !s.inputs.routes.is_empty() {
+        out.push_str(t(
+            "# DMX-Eingang ins Universum: artnet|sacn|osc <Universum> htp|vorrang|durchreichen\n",
+            "# DMX input into universe: artnet|sacn|osc <universe> htp|input|fill\n",
+        ));
+        for r in &s.inputs.routes {
+            out.push_str(&format!("{} {} = {}\n", t("eingang", "input"), r.universe, r.to_text()));
+        }
     }
     write_atomic(&dir.join("config.txt"), &out)
 }
