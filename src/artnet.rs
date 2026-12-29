@@ -359,6 +359,8 @@ pub struct NodeInfo {
     pub ip: Ipv4Addr,
     pub short_name: String,
     pub long_name: String,
+    /// Art-Net universes (15-bit port addresses) the node outputs as DMX
+    pub universes: Vec<u16>,
 }
 
 /// Über welche eigene IP würde der Rechner `target` erreichen?
@@ -395,10 +397,23 @@ pub fn parse_poll_reply(buf: &[u8]) -> Option<NodeInfo> {
     if buf.len() < 108 || &buf[..8] != b"Art-Net\0" || buf[8] != 0x00 || buf[9] != 0x21 {
         return None;
     }
+    // output ports: NumPorts (173), PortTypes bit 7 = outputs DMX (174..178), SwOut (190..194);
+    // universe = Net (18) << 8 | Sub (19) << 4 | SwOut & 0x0F
+    let mut universes = Vec::new();
+    if buf.len() >= 194 {
+        let net = (buf[18] & 0x7F) as u16;
+        let sub = (buf[19] & 0x0F) as u16;
+        for i in 0..(buf[173] as usize).min(4) {
+            if buf[174 + i] & 0x80 != 0 {
+                universes.push(net << 8 | sub << 4 | (buf[190 + i] & 0x0F) as u16);
+            }
+        }
+    }
     Some(NodeInfo {
         ip: Ipv4Addr::new(buf[10], buf[11], buf[12], buf[13]),
         short_name: cstr(&buf[26..44]),
         long_name: cstr(&buf[44..108]),
+        universes,
     })
 }
 
@@ -466,9 +481,20 @@ fn discover(shared: &Shared) -> std::io::Result<usize> {
                     continue;
                 }
                 if let Ok(mut list) = shared.nodes.lock() {
-                    if !list.iter().any(|x| x.ip == node.ip) {
-                        list.push(node);
-                        found += 1;
+                    // big nodes answer once per group of four ports: gather their universes
+                    match list.iter_mut().find(|x| x.ip == node.ip) {
+                        Some(x) => {
+                            for u in node.universes {
+                                if !x.universes.contains(&u) {
+                                    x.universes.push(u);
+                                }
+                            }
+                            x.universes.sort_unstable();
+                        }
+                        None => {
+                            list.push(node);
+                            found += 1;
+                        }
                     }
                 }
             }
@@ -507,6 +533,17 @@ mod tests {
         assert_eq!(n.ip, Ipv4Addr::new(192, 168, 1, 50));
         assert_eq!(n.short_name, "Node");
         assert_eq!(n.long_name, "DMX Node");
+        assert!(n.universes.is_empty(), "no ports declared");
+        // two DMX outputs on net 0, sub 1: universes 16 and 17; a third port only takes input
+        r[19] = 1;
+        r[173] = 3;
+        r[174] = 0x80;
+        r[175] = 0x80;
+        r[176] = 0x40;
+        r[190] = 0;
+        r[191] = 1;
+        r[192] = 2;
+        assert_eq!(parse_poll_reply(&r).unwrap().universes, vec![16, 17]);
         // too short or another opcode
         assert!(parse_poll_reply(&r[..50]).is_none());
         r[9] = 0x50;

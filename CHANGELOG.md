@@ -2,6 +2,15 @@
 
 Only what changed for users – beta-to-beta back-and-forth is left out.
 
+## 1.4.0 (in progress)
+
+- **Safer on foreign networks:** the node search lists each node's universes and marks which ones
+  get our signal; with broadcast and several nodes on our universes a hint suggests unicast to
+  your node. A warning next to the target IP explains broadcast.
+- **COM ports:** ports without an FTDI chip are marked ⚠ with a warning – a wrong port sends DMX
+  to another device.
+- README: what the plugin does and doesn't do on your computer, and the network/COM port caveats.
+
 ## 1.3.0 (2026-12-28)
 
 News-DE: MIDI2DMX 1.3.0 ist da: neuer Name, neuer Look und ein Netzwerk-Monitor, der Art-Net und sACN zeigt und Überschneidungen rot markiert.

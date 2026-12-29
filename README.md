@@ -215,6 +215,24 @@ into *My Fixtures*. Scenes and chasers have no counterpart – the show lives as
   shows it.
 - MIDI is handled lock-free in the audio thread; nothing there can block or stall your DAW.
 
+## Safe on your computer – careful on someone else's network
+
+The plugin installs no drivers, needs no admin rights and changes no system settings. It writes only
+into its config folder (saving goes through a temporary file, so a crash never leaves half a file)
+and deletes only what you delete yourself. Online it only reads the release list on GitHub for the
+update hint. Three things are worth knowing:
+
+- **Broadcast reaches every Art-Net device on the network.** On your own network that's what you
+  want. On a venue's or festival's network it can also drive *their* lights (strobes, moving heads)
+  if a node there listens to the same universe. *Settings → Nodes on the network → Search nodes*
+  lists every node with the universes it outputs and marks which ones get our signal; *use as
+  target* sends to your node only (unicast). The network monitor shows where each universe goes.
+- **COM ports:** a USB-DMX adapter shows up as a serial port. Pick the wrong one and DMX data goes
+  to another device (an Arduino, a modem …). *automatic* only takes adapters with an FTDI chip;
+  other ports are marked ⚠ in the list.
+- **Like every plugin it runs inside your DAW:** a bug in it can take the DAW down with it, and
+  unsaved changes to the project are lost. Save your project, and run the show once before the gig.
+
 ## How it works
 
 ```

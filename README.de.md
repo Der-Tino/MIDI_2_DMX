@@ -213,6 +213,24 @@ QLC+-Fixtures** nach *Meine Fixtures*. Szenen und Chaser gibt es hier nicht – 
 - **Ausgabe heilt sich selbst:** Sollte das Senden je abstürzen, startet es sofort neu, und oben steht es.
 - MIDI läuft im Audio-Thread ohne Sperren; dort kann nichts die DAW blockieren oder ausbremsen.
 
+## Sicher auf deinem Rechner – vorsichtig in fremden Netzen
+
+Das Plugin installiert keine Treiber, braucht keine Admin-Rechte und ändert keine Systemeinstellungen.
+Es schreibt nur in seinen Konfig-Ordner (gespeichert wird über eine temporäre Datei, ein Absturz hinterlässt
+also nie eine halbe Datei) und löscht nur, was du selbst löschst. Im Netz liest es nur die Release-Liste
+auf GitHub für den Update-Hinweis. Drei Dinge solltest du wissen:
+
+- **Broadcast erreicht jedes Art-Net-Gerät im Netz.** Im eigenen Netz ist das gewollt. Im Netz einer
+  Location oder eines Festivals kann es auch *deren* Licht steuern (Strobes, Moving Heads), wenn dort ein
+  Node auf demselben Universum lauscht. *Einstellungen → Nodes im Netz → Nodes suchen* zeigt jeden Node mit
+  seinen Universen und markiert, welche unser Signal bekommen; *als Ziel* sendet nur noch an deinen Node
+  (Unicast). Der Netzwerk-Monitor zeigt, wohin jedes Universum geht.
+- **COM-Ports:** Ein USB-DMX-Adapter erscheint als serieller Port. Ein falscher Port schickt DMX-Daten an
+  ein anderes Gerät (Arduino, Modem …). *automatisch* nimmt nur Adapter mit FTDI-Chip; andere Ports sind
+  in der Liste mit ⚠ markiert.
+- **Wie jedes Plugin läuft es in deiner DAW:** Ein Fehler darin kann die DAW mitreißen, ungespeicherte
+  Änderungen am Projekt sind dann weg. Projekt speichern und die Show vor dem Gig einmal durchspielen.
+
 ## Das Prinzip
 
 ```

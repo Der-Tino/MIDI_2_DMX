@@ -7992,20 +7992,39 @@ fn outputs_section(ui: &mut egui::Ui, show: &Show, shared: &Arc<Shared>, st: &mu
                                 .map(|p| p.label())
                                 .unwrap_or_else(|| tf!("{} (nicht angesteckt)", "{} (not plugged in)", port))
                         };
-                        skin::keyed(ui, |ui| egui::ComboBox::from_id_salt(("outport", u))
-                            .selected_text(shown)
-                            .width(260.0)
-                            .show_ui(ui, |ui| {
-                                if ui.selectable_label(port.is_empty(), t("automatisch", "automatic")).clicked() {
-                                    port.clear();
-                                }
-                                for p in ports {
-                                    let label = p.label();
-                                    if ui.selectable_label(*port == p.name, label).clicked() {
-                                        *port = p.name.clone();
+                        ui.horizontal(|ui| {
+                            skin::keyed(ui, |ui| egui::ComboBox::from_id_salt(("outport", u))
+                                .selected_text(shown)
+                                .width(260.0)
+                                .show_ui(ui, |ui| {
+                                    if ui.selectable_label(port.is_empty(), t("automatisch", "automatic")).clicked() {
+                                        port.clear();
                                     }
-                                }
-                            }));
+                                    // known DMX adapters (FTDI chip) first and plain; anything else marked
+                                    for p in ports {
+                                        let label = if p.ftdi { p.label() } else { format!("⚠ {}", p.label()) };
+                                        let r = ui.selectable_label(*port == p.name, label);
+                                        let r = if p.ftdi {
+                                            r
+                                        } else {
+                                            r.on_hover_text(t(
+                                                "Kein bekannter DMX-Adapter (kein FTDI-Chip). Nur wählen, wenn du sicher bist – sonst gehen DMX-Daten an ein anderes Gerät (Arduino, Modem …).",
+                                                "Not a known DMX adapter (no FTDI chip). Only pick it if you are sure – otherwise DMX data goes to another device (Arduino, modem …).",
+                                            ))
+                                        };
+                                        if r.clicked() {
+                                            *port = p.name.clone();
+                                        }
+                                    }
+                                }));
+                            if let Some(p) = ports.iter().find(|p| p.name == *port).filter(|p| !p.ftdi) {
+                                ui.colored_label(YELLOW, RichText::new(tf!("⚠ {} ist kein bekannter DMX-Adapter", "⚠ {} is not a known DMX adapter", p.name)).small())
+                                    .on_hover_text(t(
+                                        "Ein falscher Port schickt DMX-Daten an ein anderes Gerät. „automatisch“ nimmt nur Adapter mit FTDI-Chip.",
+                                        "A wrong port sends DMX data to another device. \"automatic\" only takes adapters with an FTDI chip.",
+                                    ));
+                            }
+                        });
                     }
                     OutKind::Udmx | OutKind::Off => {
                         ui.label("");
@@ -8229,10 +8248,24 @@ fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &
                 hint(ui, t("Die IP des Art-Net-Nodes, nicht die deines Rechners. Broadcast erreicht alle Geräte, \
                          Unicast an die Node-IP ist zuverlässiger.", "The IP of the Art-Net node, not of your computer. Broadcast reaches every device; \
                          unicast to the node IP is more reliable."));
+                if st_ip(ip_text).is_some_and(|ip| ip.is_broadcast() || ip.octets()[3] == 255) {
+                    ui.colored_label(
+                        YELLOW,
+                        RichText::new(t(
+                            "⚠ Broadcast: jedes Art-Net-Gerät in diesem Netz bekommt das Signal – auch eine fremde Lichtanlage in der Location. \
+                             Im eigenen Netz kein Problem; in fremden Netzen „Nodes suchen“ und deinen Node als Ziel nehmen.",
+                            "⚠ Broadcast: every Art-Net device on this network gets the signal – a venue's own lighting rig too. \
+                             Fine on your own network; on someone else's, use \"Search nodes\" and pick your node as the target.",
+                        ))
+                        .small(),
+                    );
+                }
             });
 
             section(&mut cols[1], t("Nodes im Netz", "Nodes on the network"), |ui| {
-                nodes_panel(ui, shared, st_ip(ip_text), ip_text);
+                let mut mine = show.universes_in_use();
+                mine.extend(s.midi.iter().flatten().map(|m| m.universe));
+                nodes_panel(ui, shared, st_ip(ip_text), ip_text, &mine);
             });
         });
     }
@@ -8679,6 +8712,7 @@ fn nodes_panel(
     shared: &Arc<Shared>,
     target: Option<std::net::Ipv4Addr>,
     ip_text: &mut String,
+    mine: &[u16],
 ) {
     if let Some(tg) = target {
         match artnet::local_ip_for(tg) {
@@ -8729,17 +8763,45 @@ fn nodes_panel(
 
     let nodes = shared.nodes.lock().map(|n| n.clone()).unwrap_or_default();
     if !nodes.is_empty() {
-        egui::Grid::new("nodes").striped(true).num_columns(3).show(ui, |ui| {
-            for n in nodes {
+        let broadcast = target.is_none_or(|t| t.is_broadcast() || t.octets()[3] == 255);
+        egui::Grid::new("nodes").striped(true).num_columns(5).show(ui, |ui| {
+            for h in ["IP", t("Name", "Name"), t("Universen", "Universes"), "", ""] {
+                ui.label(RichText::new(h).strong());
+            }
+            ui.end_row();
+            for n in &nodes {
                 let name = if n.long_name.is_empty() { n.short_name.clone() } else { n.long_name.clone() };
                 ui.label(RichText::new(n.ip.to_string()).monospace());
                 ui.label(name);
-                if ui.add(skin::Key::new(t("übernehmen", "use"))).clicked() {
+                let ul = if n.universes.is_empty() { "?".to_string() } else { n.universes.iter().map(|u| u.to_string()).collect::<Vec<_>>().join(", ") };
+                ui.label(ul);
+                // does our signal reach it? (broadcast: every node; unicast: only this one)
+                let shared_unis = n.universes.iter().any(|u| mine.contains(u));
+                let reached = broadcast || target == Some(n.ip);
+                if shared_unis && reached {
+                    ui.colored_label(GREEN, t("bekommt unser Signal", "gets our signal"));
+                } else if shared_unis {
+                    ui.label(RichText::new(t("hört unsere Universen – nicht Ziel", "listens to our universes – not the target")).weak());
+                } else {
+                    ui.label("");
+                }
+                if ui.add(skin::Key::new(t("als Ziel", "use as target"))).on_hover_text(t("Unicast nur an diesen Node", "Unicast to this node only")).clicked() {
                     *ip_text = n.ip.to_string();
                 }
                 ui.end_row();
             }
         });
+        // broadcast and several nodes take our universes: maybe someone else's rig
+        let hit = nodes.iter().filter(|n| n.universes.iter().any(|u| mine.contains(u))).count();
+        if broadcast && hit > 1 {
+            ui.colored_label(
+                YELLOW,
+                tf!(
+                    "Broadcast erreicht {hit} Nodes auf unseren Universen. Gehören die nicht alle zu dir (fremde Anlage in der Location), trag die IP deines Nodes als Ziel ein.",
+                    "Broadcast reaches {hit} nodes on our universes. If they are not all yours (someone else's rig at the venue), set your node's IP as the target.",
+                ),
+            );
+        }
     }
     ui.add_space(4.0);
     ui.label(
