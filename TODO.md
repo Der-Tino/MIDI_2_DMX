@@ -167,8 +167,8 @@ Routing (proposal, decide):
 - [ ] Tempo: besides strobe on tempo, tempo as a source in the routing (pulses on n targets)
 
 Tabs:
-- [ ] "Fixture Library" = Library + My Fixtures in one tab with sub-tabs "My Fixtures" /
-      "Built-in library" (as in Add Device) – frees room in the tab row
+- [ ] Tab "Fixtures" = Library + My Fixtures in one tab with sub-tabs "My Fixtures" /
+      "Fixture Library" (as in Add Device) – frees room in the tab row
 
 ## 1.4 (from testing 1.3.0)
 
