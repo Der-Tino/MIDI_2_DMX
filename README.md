@@ -222,42 +222,62 @@ into *My Fixtures*. Scenes and chasers have no counterpart – the show lives as
   On Windows, while the monitor listens, another Art-Net program on the same PC may miss unicast
   packets.
 
-## Inputs: trigger instances, audio trigger, tempo, OSC, DMX in
+## Inputs: MIDI channels, tempo, routing, audio trigger
 
-The **Inputs** tab gathers everything that drives the light besides the notes of the MIDI track.
+The **Inputs** tab, from the top:
 
-**One main instance, any number of trigger instances.** The *main instance* holds the patch and
-sends. Put further instances on other tracks (kick, snare, vocals …) and set them to
-*trigger instance*: they load no patch and send no DMX, they only hand their hits and their track's
-MIDI to the main instance – over OSC on 127.0.0.1, so it also works when the DAW runs plugins in
-separate processes. The main instance lists them with a lamp per hit. Two main instances in one
-project would send over each other – the plugin warns about that.
+**This instance.** *Main Instance* holds the patch and sends the light – one per project.
+*Audio Trigger Instance*: put the plugin on another track (kick, snare, vocals …), choose this and
+give it a name. It sends no DMX; it turns the track's audio into hits and hands them to the main
+instance over the *local trigger port* (OSC on 127.0.0.1, port 7770 – nothing leaves the
+computer). Every trigger instance says hello once a second, so the main instance lists it by
+itself (grey = not reachable, yellow = bypassed). The rest of a trigger instance's window is greyed
+out. Two main instances in one project get a warning.
 
-**Audio trigger.** The plugin listens to the audio of its track (it passes through unchanged).
-Above the threshold a hit becomes a note: MIDI channel and note as you set them, velocity by
-loudness if you want. Hold-off time against double triggers, note length adjustable.
+**Allow external input.** Everything that isn't the MIDI of the plugin's own track counts as
+external: audio trigger, trigger instances, MIDI devices, OSC, DMX in. Off (default) = none of it
+is taken in, and the window stays short.
 
-**Tempo.** Strobe channels can run *on tempo* (Patch → expand the line → *On tempo*): while their
-note is held, the fixture flashes at tempo × factor – ¼, ½, 1, 1.5 (triplet eighths), 2, 3, 4, 8.
-The tempo comes from the DAW, or set a fixed one / tap it.
+**MIDI channels** → universe/block, and aftertouch – as before.
 
-**MIDI devices.** Besides the DAW's MIDI, open a pad, keyboard or drum module directly. On Windows
-only one program can open a device at a time.
+**Tempo** from the DAW, fixed or tapped.
 
-**OSC.** Port 7770 by default, this computer only unless you allow other devices (⚠ on someone
-else's network better not). `/midi2dmx/note <channel> <note> <velocity>`, `/midi2dmx/master <0–1>`,
-`/midi2dmx/blackout <0|1>`, and `/<universe>/dmx/<channel> <0–1>` like QLC+.
+**Routing – what triggers what.** One row per connection, *source → target*. Only what is routed
+has an effect. Sources: trigger instances, the own track's audio, tempo (×¼ … ×8, every bar), MIDI
+devices and OSC (all notes or one). Targets: a group or a device from the patch (its
+brightness), one MIDI note, or – for MIDI devices / OSC – "like MIDI from the DAW". Modes:
+*Momentary* (on while the source is on – a long note keeps going), *One-Shot* (fixed length),
+*Latch* (each hit toggles). Strength: by the hit, or fixed. The patch shows "← Kick" on a group
+that is driven from the routing.
 
-**DMX input.** Take an Art-Net, sACN or OSC universe into one of ours: *HTP* (higher value wins),
-*input wins*, or *pass-through* (the input only fills channels we haven't patched). Our own
-packets are never read back, so no loop.
+**Audio trigger.** A meter with two handles to drag: red = on above, orange = off below – the gap
+is the hysteresis, so it doesn't flutter. *Hold-off* against double triggers.
 
-**Network output options** (Settings → Outputs): *changes only* sends only when something changes
-plus a keep-alive once a second – less load for WLAN nodes; a lost packet stays wrong up to a
-second. It does **not** solve conflicts with other senders – a node sees two sources either way.
-For that there is sACN *claim only patched channels* (per-channel priority): a receiver that
-supports it takes the other channels from another source. USB always sends the full universe
-continuously – that's how DMX works.
+**Input devices** (with external input): MIDI devices opened directly, and OSC from other devices
+on its own port (default 8000; ⚠ on someone else's network better not). OSC addresses:
+`/midi2dmx/note <channel> <note> <velocity>`, `/midi2dmx/master <0–1>`, `/midi2dmx/blackout <0|1>`,
+`/<universe>/dmx/<channel> <0–1>` like QLC+.
+
+**DMX input** (with external input): an Art-Net, sACN or OSC universe into one of ours – *HTP*,
+*input wins* or *pass-through* (only channels we haven't patched). Our own packets are never read.
+
+**Network output options** (Settings → Outputs, Expert mode): *changes only* (keep-alive once a
+second, for WLAN nodes) and sACN *claim only patched channels* (per-channel priority). Neither
+solves conflicts with other senders on its own – a node sees two sources either way. USB always
+sends the full universe continuously – that's how DMX works.
+
+## Made for beginners too
+
+- **Setup assistant** on the first start (and any time in Settings): where the light goes
+  (network or USB, node search), which lamps, which note does what.
+- **Simple / Expert** at the top: Simple hides what a beginner doesn't need (refresh rate, ports,
+  sACN priority, DEC/HEX values, locks …).
+- **No light?** next to the tabs goes through the whole chain – output, blackout, master, MIDI,
+  mapping, network – and says where it gets stuck, with a key to the right place.
+- **Learn notes** in the patch (expand a line): press, play a note in the DAW – done.
+- **? Help** explains everything you hover over; *Terms* explains the technical words.
+- Tabs: Live · Patch · Fixtures (My Fixtures / Fixture Library) · Inputs · Settings; *Check
+  network* opens the network monitor.
 
 ## Built for the stage
 

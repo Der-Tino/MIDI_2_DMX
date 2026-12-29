@@ -10,6 +10,17 @@ Only what changed for users – beta-to-beta back-and-forth is left out.
 - **COM ports:** ports without an FTDI chip are marked ⚠ with a warning – a wrong port sends DMX
   to another device.
 - README: what the plugin does and doesn't do on your computer, and the network/COM port caveats.
+- **For beginners:** setup assistant (where the light goes, which lamps, which note), Simple /
+  Expert mode, a "No light?" check that walks the whole chain, *Learn notes* in the patch, "?"
+  with a *Terms* list. Tabs: Live · Patch · Fixtures (My Fixtures / Fixture Library) · Inputs ·
+  Settings; the network monitor opens via *Check network*.
+- **Inputs reworked (rc.3):** roles *Main Instance* / *Audio Trigger Instance* (the rest of a
+  trigger instance is greyed out, the header reduced); *Allow external input* switch; **routing**
+  source → target with Momentary / One-Shot / Latch and strength; audio trigger with two draggable
+  thresholds (hysteresis) and hold-off; trigger instances say hello once a second with a hidden ID
+  and show up by themselves (grey / yellow when gone / bypassed); tempo pulses as a source; local
+  trigger port (127.0.0.1) separate from the OSC input device; only routed sources act; the patch
+  shows "← Kick" on driven groups.
 - **New tab "Inputs":** everything besides the MIDI track in one place.
   - **Trigger instances:** one main instance holds the patch and sends; further instances on other
     tracks (kick, snare, vocals) only hand their hits and their track's MIDI over (OSC on

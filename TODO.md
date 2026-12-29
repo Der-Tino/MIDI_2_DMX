@@ -143,33 +143,33 @@ Help
 ## Beginner friendliness (UX review 2026-12-29)
 
 Biggest levers first:
-- [ ] "No light?" check key (header/status pill): goes through output on, blackout, master,
+- [x] "No light?" check key (header/status pill): goes through output on, blackout, master,
       MIDI arriving, note mapped, packets out, node found – and says the first thing that's wrong
-- [ ] MIDI learn: in the patch "Learn" on a line/channel, play a note in the DAW → assigned.
+- [x] MIDI learn: in the patch "Learn" on a line/channel, play a note in the DAW → assigned.
       Replaces most of the MIDI channel → universe/block thinking for beginners
-- [ ] Setup wizard on first start (3 screens: where does the light go – scan network/USB; which
+- [x] Setup wizard on first start (3 screens: where does the light go – scan network/USB; which
       lamps – add device; which MIDI channel – learn/test), quick start card stays as reminder
-- [ ] Simple / Expert mode: a small switch in the header (not buried in Settings), new installs
+- [x] Simple / Expert mode: a small switch in the header (not buried in Settings), new installs
       start in Simple. Simple hides sACN priority, refresh rate,
       changes only, per-channel priority, HEX values, lock, DMX in, OSC … ("Allow external
       input" stays as a separate functional switch in Inputs)
-- [ ] Tabs: Live · Patch · Fixtures · Inputs · Settings (Live stays left); the network
+- [x] Tabs: Live · Patch · Fixtures · Inputs · Settings (Live stays left); the network
       monitor as a tool key ("Check network") instead of its own tab
-- [ ] Words: technical terms may stay (English UI keeps them – rewording doesn't always help);
+- [x] Words: technical terms may stay (English UI keeps them – rewording doesn't always help);
       German may be simplified. Every technical term gets its explanation in the "?" help mode
-- [ ] Hints: fewer always-visible grey help lines, more behind the "?" help mode; the "?" gets
+- [x] Hints: fewer always-visible grey help lines, more behind the "?" help mode; the "?" gets
       a first-start pointer so people find it. Nothing important only in a hover
 - [ ] One primary action per screen (amber key), everything else plain
-- [ ] Live values default to %, DEC/HEX only in expert mode
+- [x] Live values default to %, DEC/HEX only in expert mode
 - [ ] Note cheat sheet: print/PDF "which note does what" per song/patch (from the address plan)
 - [x] Quick start step 3 jumped to Settings – the MIDI mapping is in Inputs now (fixed)
 
 ## 1.4 rc.3 (from testing rc.2)
 
 Inputs tab – order and look:
-- [ ] Order: 1. role (Main Instance / Audio Trigger Instance) right in the section head, no extra
+- [x] Order: 1. role (Main Instance / Audio Trigger Instance) right in the section head, no extra
       "Role" line · 2. MIDI channels · 3. routing (sources → targets) · 4. input devices · 5. DMX in
-- [ ] Main instance: switch "Allow external input" (off by default). Everything that isn't the
+- [x] Main instance: switch "Allow external input" (off by default). Everything that isn't the
       MIDI of the plugin's own track counts as external: audio trigger (own audio and trigger
       instances), MIDI devices, OSC, DMX from the network.
       Off: only role, MIDI channels and tempo are shown – and nothing external is taken in.
@@ -177,41 +177,41 @@ Inputs tab – order and look:
       running); the settings stay, so switching back on brings everything back.
       If a trigger instance says hello while it is off: a hint "Kick is there – switch on
       external input to use it"
-- [ ] Only what is routed is taken in: a MIDI device, an OSC sender, a trigger instance or a DMX
+- [x] Only what is routed is taken in: a MIDI device, an OSC sender, a trigger instance or a DMX
       input does nothing until it has a row in the routing. No route = no effect (shown as
       "not routed" next to the source)
-- [ ] Name field only for a trigger instance
-- [ ] Trigger instance: header reduced (no Master/Out …), all other tabs greyed out (not hidden),
+- [x] Name field only for a trigger instance
+- [x] Trigger instance: header reduced (no Master/Out …), all other tabs greyed out (not hidden),
       the view limited to the audio trigger part
-- [ ] OSC is no section of its own: an input device of the type "OSC (port …)" next to MIDI devices
+- [x] OSC is no section of its own: an input device of the type "OSC (port …)" next to MIDI devices
       ("Input devices": MIDI, OSC, later more)
-- [ ] Split the port: "Local Trigger Port (OSC)", default 7770, always 127.0.0.1 only – just for
+- [x] Split the port: "Local Trigger Port (OSC)", default 7770, always 127.0.0.1 only – just for
       trigger instances, under the instance role / in Settings. External OSC is an input device of
       its own with its own port (e.g. 8000), only when added; config keys `trigger_port` and
       `osc_eingang = <port>`
 
 Audio trigger:
-- [ ] Threshold draggable on the meter with the mouse, two handles: top (on) and bottom (off) =
+- [x] Threshold draggable on the meter with the mouse, two handles: top (on) and bottom (off) =
       hysteresis; numbers stay as fields
-- [ ] Hold-off stays (important)
-- [ ] Modes: Momentary (on while above the bottom threshold – long notes keep going),
+- [x] Hold-off stays (important)
+- [x] Modes: Momentary (on while above the bottom threshold – long notes keep going),
       One-shot (fixed note length), Latch (each hit toggles on/off)
-- [ ] Several targets per trigger (see routing)
+- [x] Several targets per trigger (see routing)
 
 Routing (proposal, decide):
-- [ ] One table "source → target" in the main instance. Sources: trigger instances (by name),
+- [x] One table "source → target" in the main instance. Sources: trigger instances (by name),
       tempo clocks (beat × ¼ … 8, bar, triplets), MIDI devices, OSC. Targets: group / device /
       channel from the patch, or MIDI channel + note. Per row: mode, velocity fixed/dynamic
-- [ ] Trigger instances find themselves: each one gets a random ID once (saved in the project),
+- [x] Trigger instances find themselves: each one gets a random ID once (saved in the project),
       the user never sees or types it. The routing picks sources from the live list by name; the
       ID only keeps the link when the instance is renamed. Same name twice → warning
-- [ ] Heartbeat once a second ("hello, I am Kick", with bypass state). No heartbeat for ~3 s →
+- [x] Heartbeat once a second ("hello, I am Kick", with bypass state). No heartbeat for ~3 s →
       entry grey ("not reachable"); bypassed → yellow; the list updates itself
-- [ ] Patch shows which source drives a line (badge "← Kick")
-- [ ] Tempo: besides strobe on tempo, tempo as a source in the routing (pulses on n targets)
+- [x] Patch shows which source drives a line (badge "← Kick")
+- [x] Tempo: besides strobe on tempo, tempo as a source in the routing (pulses on n targets)
 
 Tabs:
-- [ ] Tab "Fixtures" = Library + My Fixtures in one tab with sub-tabs "My Fixtures" /
+- [x] Tab "Fixtures" = Library + My Fixtures in one tab with sub-tabs "My Fixtures" /
       "Fixture Library" (as in Add Device) – frees room in the tab row
 
 ## 1.4 (from testing 1.3.0)

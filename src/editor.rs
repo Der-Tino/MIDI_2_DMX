@@ -492,7 +492,35 @@ const SECTION_HELP: &[(&str, &str, &str, &str)] = &[
     ("Hinweise zur Konfiguration", "Configuration notes", "Was beim Laden der Dateien aufgefallen ist: Fehler (rot), Warnungen (gelb), Infos.", "What came up while loading the files: errors (red), warnings (yellow), info."),
     ("Stand der gespeicherten Datei", "Saved file status", "Was gerade gespeichert ist und gilt – ungespeicherte Änderungen oben noch nicht.", "What is saved and in effect right now – unsaved changes above not yet."),
     ("Über", "About", "Version, Lizenz und Links.", "Version, licence and links."),
+    ("Diese Instanz", "This instance", "Main Instance: hat den Patch und sendet das Licht – eine pro Projekt. Audio Trigger Instance: liegt auf einer Audio-Spur (Kick, Snare …) und meldet nur ihre Treffer an die Main Instance.", "Main instance: holds the patch and sends the light – one per project. Audio trigger instance: sits on an audio track (kick, snare …) and only reports its hits to the main instance."),
+    ("Routing – was löst was aus", "Routing – what triggers what", "Verbindungen von Quellen (Treffer, Tempo, MIDI-Geräte, OSC) zu Zielen (Gruppen, Geräte, Noten). Momentary: an, solange die Quelle an ist. One-Shot: kurz an, feste Länge. Latch: jeder Treffer schaltet um.", "Connections from sources (hits, tempo, MIDI devices, OSC) to targets (groups, devices, notes). Momentary: on while the source is on. One-shot: briefly on, fixed length. Latch: each hit toggles."),
+    ("Audio-Trigger", "Audio trigger", "Erkennt Schläge im Audio der Spur. Roter Griff: ab hier „an“. Oranger Griff: darunter wieder „aus“ (Hysterese). Hold-Off: Pause nach einem Treffer gegen Doppel-Auslöser.", "Detects hits in the track's audio. Red handle: \"on\" from here. Orange handle: \"off\" again below (hysteresis). Hold-off: a pause after a hit against double triggers."),
+    ("Audio-Trigger dieser Spur", "Audio trigger of this track", "Wie bei einer Audio Trigger Instance, nur für die Spur, auf der die Main Instance selbst liegt.", "As in an audio trigger instance, just for the track the main instance itself sits on."),
+    ("Audio Trigger Instances", "Audio Trigger Instances", "Alle Audio Trigger Instances, die sich melden (einmal pro Sekunde). Grau: nicht erreichbar. Gelb: in der DAW umgangen.", "All audio trigger instances that say hello (once a second). Grey: not reachable. Yellow: bypassed in the DAW."),
+    ("Eingangsgeräte", "Input devices", "MIDI-Geräte und OSC, die das Plugin direkt öffnet – zusätzlich zum MIDI der Spur. Sie wirken nur über das Routing.", "MIDI devices and OSC the plugin opens directly – besides the track's MIDI. They only act through the routing."),
+    ("DMX-Eingang (Art-Net, sACN, OSC)", "DMX input (Art-Net, sACN, OSC)", "DMX von einem anderen Sender (Pult, QLC+) in eines unserer Universen mischen. HTP: höherer Wert gewinnt. Vorrang: der Eingang gewinnt. Durchreichen: nur Kanäle, die nicht im Patch sind.", "Mix DMX from another sender (desk, QLC+) into one of our universes. HTP: the higher value wins. Input wins: the input wins. Pass-through: only channels not in the patch."),
+    ("Tempo", "Tempo", "Tempo aus der DAW (oder fest / getippt). Im Routing lässt es Licht pulsen, im Patch laufen Strobe-Kanäle im Takt.", "Tempo from the DAW (or fixed / tapped). In the routing it pulses light, in the patch strobe channels run on tempo."),
     ("Schnellstart", "Quick start", "Die drei Schritte bis zum ersten Licht. Verschwindet, sobald alles eingerichtet ist.", "The three steps to the first light. Goes away once everything is set up."),
+];
+
+/// The technical words of the plugin, explained (help mode → "Terms")
+const GLOSSARY: &[(&str, &str, &str)] = &[
+    ("DMX", "Das Steuersignal für Licht. Ein Kabel trägt 512 Kanäle, jeder mit einem Wert von 0–255 (aus bis voll).", "The control signal for light. One cable carries 512 channels, each with a value of 0–255 (off to full)."),
+    ("Universum / Universe", "Ein Satz von 512 DMX-Kanälen – also ein DMX-Kabel. Mehr Lampen = mehr Universen.", "One set of 512 DMX channels – one DMX cable. More lamps = more universes."),
+    ("Startadresse / Start address", "Der erste DMX-Kanal einer Lampe – am Gerät eingestellt (Display oder DIP-Schalter).", "A lamp's first DMX channel – set on the fixture (display or DIP switches)."),
+    ("Fixture", "Ein Gerätetyp mit seinen Kanälen (z. B. Dimmer, Rot, Grün, Blau, Strobe).", "A fixture type with its channels (e.g. dimmer, red, green, blue, strobe)."),
+    ("Patch", "Die Liste deiner Lampen: welcher Typ, welches Universum, welche Startadresse.", "The list of your lamps: which type, which universe, which start address."),
+    ("Velocity", "Wie stark eine Note gespielt ist (1–127) – hier der Wert des Kanals, also z. B. die Helligkeit.", "How hard a note is played (1–127) – here the channel's value, e.g. the brightness."),
+    ("Block", "128 DMX-Kanäle, so viele wie ein MIDI-Kanal Noten hat. Ein Universum hat 4 Blöcke.", "128 DMX channels, as many as a MIDI channel has notes. A universe has 4 blocks."),
+    ("Art-Net", "DMX über das Netzwerk (Ethernet/WLAN). Ein Art-Net-Node macht daraus wieder ein DMX-Kabel.", "DMX over the network (Ethernet/WLAN). An Art-Net node turns it back into a DMX cable."),
+    ("sACN (E1.31)", "Der zweite Standard für DMX über das Netzwerk, mit Prioritäten – wer höher ist, gewinnt.", "The second standard for DMX over the network, with priorities – the higher one wins."),
+    ("Broadcast / Unicast", "Broadcast geht an alle Geräte im Netz, Unicast nur an eine IP. Unicast ist sauberer, Broadcast klappt ohne Einstellen.", "Broadcast goes to every device on the network, unicast to one IP only. Unicast is cleaner, broadcast works without setup."),
+    ("Override", "Ein Fader im Live-Tab hält seinen Wert, bis die nächste MIDI-Note für den Kanal kommt.", "A fader in the Live tab holds its value until the next MIDI note for the channel comes."),
+    ("Lock", "Ein gesperrter Fader hält seinen Wert auch gegen MIDI – bis du ihn entsperrst.", "A locked fader holds its value even against MIDI – until you unlock it."),
+    ("Ruhewert / Rest value", "Der Wert eines Kanals, wenn keine Note spielt (z. B. Shutter offen).", "A channel's value when no note plays (e.g. shutter open)."),
+    ("HTP / LTP", "Zwei Sender auf einem Kanal: HTP = der höhere Wert gewinnt, LTP = der letzte gewinnt.", "Two senders on one channel: HTP = the higher value wins, LTP = the latest wins."),
+    ("Main / Audio Trigger Instance", "Die Main Instance sendet das Licht, Audio Trigger Instances auf anderen Spuren melden nur Treffer.", "The main instance sends the light, audio trigger instances on other tracks only report hits."),
+    ("OSC", "Ein Netzwerk-Protokoll für Steuerbefehle (TouchOSC, QLC+, Companion …).", "A network protocol for control messages (TouchOSC, QLC+, Companion …)."),
 ];
 
 fn section_help_text(title: &str) -> Option<&'static str> {
@@ -1270,7 +1298,8 @@ fn top_right_controls(ui: &mut egui::Ui, params: &BridgeParams, shared: &Shared,
     ui.add_space(4.0);
     // left to right: help, support, language, then "Size 125 %" (label before its value)
     // help mode: while on, hovering things explains them
-    let help_btn = skin::Key::new(RichText::new(" ? ").strong())
+    let help_label = if st.prefs.expert { " ? ".to_string() } else { format!(" ? {} ", t("Hilfe", "Help")) };
+    let help_btn = skin::Key::new(RichText::new(help_label).strong())
         .selected(st.prefs.help);
     if ui
         .add(help_btn)
@@ -1286,6 +1315,16 @@ fn top_right_controls(ui: &mut egui::Ui, params: &BridgeParams, shared: &Shared,
         save_prefs(params, st);
     }
 
+    if st.prefs.help {
+        ui.menu_button(t("Begriffe", "Terms"), |ui| {
+            ui.set_max_width(460.0);
+            for &(term, de, en) in GLOSSARY {
+                ui.label(RichText::new(term).strong().color(skin::AMBER));
+                ui.label(t(de, en));
+                ui.add_space(4.0);
+            }
+        });
+    }
     ui.add_space(4.0);
     ui.menu_button(RichText::new("♥").color(YELLOW), |ui| {
         donate_buttons(ui);
@@ -1535,13 +1574,13 @@ fn override_status(ui: &mut egui::Ui, shared: &Shared, st: &mut UiState) {
     ui.painter().circle_filled(r.center(), 6.0, YELLOW.gamma_multiply(lit));
     ui.painter().circle_stroke(r.center(), 6.0, egui::Stroke::new(1.0_f32, Color32::from_black_alpha(140)));
     let text = if lock > 0 {
-        let mut s = tf!("LOCK aktiv ({lock} K.) – MIDI wird dort ignoriert", "LOCK active ({lock} ch) – MIDI is ignored there");
+        let mut s = tf!("{lock} Fader gesperrt – MIDI kommt dort nicht durch", "LOCK active ({lock} ch) – MIDI is ignored there");
         if ovr > 0 {
             s += &tf!(" · Override {ovr}", " · override {ovr}");
         }
         s
     } else {
-        tf!("Override aktiv ({ovr} K.)", "Override active ({ovr} ch)")
+        tf!("{ovr} Fader halten ihren Wert", "Override active ({ovr} ch)")
     };
     let resp = ui
         .add(egui::Label::new(RichText::new(text).color(YELLOW).strong()).sense(egui::Sense::click()))
