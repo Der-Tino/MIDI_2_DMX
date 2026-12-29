@@ -61,6 +61,7 @@ enum Tab {
     Patch,
     Fixtures,
     Library,
+    Inputs,
     Monitor,
     Settings,
 }
@@ -96,6 +97,9 @@ enum TestTarget {
 #[derive(Default)]
 struct UiState {
     tab: Tab,
+    /// Inputs tab: MIDI devices of this computer (scanned on request) and tap tempo
+    midi_devs: Option<Result<Vec<String>, String>>,
+    taps: Vec<f64>,
     /// test buttons are live only while armed
     test_armed: bool,
     /// "Test hold": test buttons latch instead of acting only while held
@@ -401,6 +405,7 @@ pub fn create(params: Arc<BridgeParams>, shared: Arc<Shared>) -> Option<Box<dyn 
                         Tab::Patch => patch_tab(ui, show, &params, &shared, st),
                         Tab::Fixtures => fixtures_tab(ui, show, &shared, st),
                         Tab::Library => {}
+                        Tab::Inputs => inputs_tab(ui, show, &params, &shared, st),
                         Tab::Settings => settings_tab(ui, show, &params, &shared, st),
                     });
             });
@@ -1497,6 +1502,11 @@ fn override_status(ui: &mut egui::Ui, shared: &Shared, st: &mut UiState) {
 }
 
 fn live_alerts(ui: &mut egui::Ui, shared: &Shared) {
+    if shared.inst.trigger.load(Relaxed) {
+        ui.colored_label(YELLOW, t("Trigger-Instanz – sendet selbst nichts (Eingänge)", "Trigger instance – sends nothing itself (Inputs)"));
+    } else if crate::inputs::main_instances() > 1 {
+        ui.colored_label(RED, t("⚠ Mehrere Hauptinstanzen – siehe Eingänge", "⚠ Several main instances – see Inputs"));
+    }
     if shared.stale_config.load(Relaxed) {
         ui.colored_label(RED, t("Konfig nicht lesbar – letzte Show läuft weiter", "Config not readable – last show keeps running"))
             .on_hover_text(t(
@@ -1783,6 +1793,7 @@ fn tab_buttons(ui: &mut egui::Ui, shared: &Shared, st: &mut UiState) {
         (Tab::Fixtures, t("Meine Fixtures", "My Fixtures"), fx_dirty),
         (Tab::Library, t("Fixture-Bibliothek", "Fixture Library"), false),
         (Tab::Monitor, t("Netzwerk-Monitor", "Network monitor"), false),
+        (Tab::Inputs, t("Eingänge", "Inputs"), false),
         (Tab::Settings, t("Einstellungen", "Settings"), settings_dirty),
     ];
     for (tab, label, dirty) in tabs {
@@ -1810,7 +1821,8 @@ fn tab_buttons(ui: &mut egui::Ui, shared: &Shared, st: &mut UiState) {
                 Tab::Fixtures => t("Meine Fixtures: eigene Gerätetypen anlegen, aus Vorlagen ableiten, in Ordner sortieren.", "My Fixtures: create your own fixture types, derive them from templates, sort them into folders."),
                 Tab::Library => t("Fixture-Bibliothek: fertige Gerätetypen suchen und übernehmen.", "Fixture Library: find ready-made fixture types and take them over."),
                 Tab::Monitor => t("Netzwerk-Monitor: was im Netz an DMX unterwegs ist (Art-Net und sACN), als Oszilloskop.", "Network monitor: the DMX on the network (Art-Net and sACN), as an oscilloscope."),
-                Tab::Settings => t("Einstellungen: Ausgänge, MIDI-Kanäle, Sprache, Updates.", "Settings: outputs, MIDI channels, language, updates."),
+                Tab::Inputs => t("Eingänge: MIDI-Kanäle, MIDI-Geräte, OSC, Audio-Trigger, Tempo, DMX aus dem Netz – und ob diese Instanz Haupt- oder Trigger-Instanz ist.", "Inputs: MIDI channels, MIDI devices, OSC, audio trigger, tempo, DMX from the network – and whether this instance is the main or a trigger instance."),
+                Tab::Settings => t("Einstellungen: Ausgänge, Netzwerk, Sprache, Updates.", "Settings: outputs, network, language, updates."),
             };
             let r = ui.add(b);
             if helped(r, tip, tip).clicked()
@@ -5499,6 +5511,19 @@ fn line_channels(show: &Show, e: &PatchEntry) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// Which channels of a patch line can strobe (shutter channels or a strobe range)
+fn line_strobe(show: &Show, e: &PatchEntry) -> Vec<bool> {
+    show.type_info(&e.fixture)
+        .and_then(|ti| config::pick_mode(&ti.ft, e.mode.as_deref()))
+        .map(|m| {
+            m.channels
+                .iter()
+                .map(|c| c.kind == config::ChanKind::Shutter || c.caps.iter().any(|x| matches!(x.effect, config::Effect::Strobe { .. })))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// Devices of one patch line (amount > 1): each with its own name (e.g. Stage Left) and,
 /// if wanted, its own start address – kept in the patch
 fn instance_editor(ui: &mut egui::Ui, show: &Show, e: &mut PatchEntry, id: usize) {
@@ -5605,6 +5630,8 @@ fn channel_matrix(ui: &mut egui::Ui, show: &Show, e: &mut PatchEntry, fmt: NoteF
         }
     }
     let one = chans.len() == 1;
+    let strobe = line_strobe(show, e);
+    let any_strobe = strobe.iter().any(|x| *x);
     ui.horizontal_wrapped(|ui| {
         if one {
             ui.label(RichText::new(tf!("MIDI-Kanal {}", "MIDI channel {}", chans[0] + 1)).strong().color(INFO));
@@ -5635,11 +5662,14 @@ fn channel_matrix(ui: &mut egui::Ui, show: &Show, e: &mut PatchEntry, fmt: NoteF
     });
     let mut set: Option<(usize, usize, Option<(u8, u8)>)> = None;
     egui::ScrollArea::horizontal().id_salt(("chm", id)).show(ui, |ui| {
-        egui::Grid::new(("chgrid", id)).striped(true).num_columns(2 + 2 * cols).min_col_width(26.0).show(ui, |ui| {
+        egui::Grid::new(("chgrid", id)).striped(true).num_columns(2 + any_strobe as usize + 2 * cols).min_col_width(26.0).show(ui, |ui| {
             // several devices: their names above their two columns
             if n > 1 {
                 ui.label("");
                 ui.label("");
+                if any_strobe {
+                    ui.label("");
+                }
                 for k in 0..cols {
                     ui.label(RichText::new(e.instance_name(k)).strong().color(head_text()));
                     ui.label("");
@@ -5648,6 +5678,13 @@ fn channel_matrix(ui: &mut egui::Ui, show: &Show, e: &mut PatchEntry, fmt: NoteF
             }
             ui.label(RichText::new("#").strong().color(head_text()));
             ui.label(RichText::new(t("Funktion", "Function")).strong().color(head_text()));
+            if any_strobe {
+                helped(
+                    ui.label(RichText::new(t("Im Takt", "On tempo")).strong().color(head_text())),
+                    "Strobe im Takt: solange die Note gehalten wird, blitzt das Gerät mit Tempo × Faktor (Tempo aus der DAW, siehe Eingänge). Gilt für alle Geräte der Zeile.",
+                    "Strobe on tempo: while the note is held, the fixture flashes at tempo × factor (tempo from the DAW, see Inputs). Applies to every device of the line.",
+                );
+            }
             for _ in 0..cols {
                 ui.label(RichText::new(t("MIDI-Kanal", "MIDI channel")).strong().color(head_text()));
                 ui.label(RichText::new(t("MIDI-Note", "MIDI note")).strong().color(head_text()));
@@ -5656,6 +5693,34 @@ fn channel_matrix(ui: &mut egui::Ui, show: &Show, e: &mut PatchEntry, fmt: NoteF
             for (ci, name) in names.iter().enumerate() {
                 ui.label((ci + 1).to_string());
                 ui.label(name.as_str());
+                if any_strobe {
+                    if strobe.get(ci).copied().unwrap_or(false) {
+                        let cur = e.tempo.iter().find(|x| x.channel as usize == ci).map(|x| x.factor);
+                        let mut sel = cur;
+                        let label = |f: Option<f32>| match f {
+                            None => t("aus", "off").to_string(),
+                            Some(f) => config::TEMPO_FACTORS.iter().find(|(v, _)| (v - f).abs() < 1e-3).map_or(format!("×{f}"), |(_, l)| format!("×{l}")),
+                        };
+                        skin::keyed(ui, |ui| egui::ComboBox::from_id_salt(("tempo", id, ci))
+                            .selected_text(label(sel))
+                            .width(110.0)
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(&mut sel, None, t("aus", "off"));
+                                for (v, l) in config::TEMPO_FACTORS {
+                                    ui.selectable_value(&mut sel, Some(v), format!("×{l}"));
+                                }
+                            }));
+                        if sel != cur {
+                            e.tempo.retain(|x| x.channel as usize != ci);
+                            if let Some(f) = sel {
+                                e.tempo.push(config::TempoSync { channel: ci as u16, factor: f });
+                                e.tempo.sort_by_key(|x| x.channel);
+                            }
+                        }
+                    } else {
+                        ui.label("");
+                    }
+                }
                 for k in 0..cols {
                     let own = e.note_override(k, ci);
                     let def = default_of(e, k, ci);
@@ -6521,8 +6586,8 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                             }
                             _ => {
                                 ui.label(RichText::new(t("kein MIDI", "no MIDI")).weak()).on_hover_text(t(
-                                    "Dieser Bereich ist keinem MIDI-Kanal zugeordnet – Einstellungen → MIDI-Kanal → Universum / Block.",
-                                    "This range is not mapped to a MIDI channel – Settings → MIDI channel → universe / block.",
+                                    "Dieser Bereich ist keinem MIDI-Kanal zugeordnet – Eingänge → MIDI-Kanal → Universum / Block.",
+                                    "This range is not mapped to a MIDI channel – Inputs → MIDI channel → universe / block.",
                                 ));
                             }
                         }
@@ -7963,8 +8028,8 @@ fn outputs_section(ui: &mut egui::Ui, show: &Show, shared: &Arc<Shared>, st: &mu
     unis.dedup();
 
     section(ui, t("Ausgänge je Universum", "Outputs per universe"), |ui| {
-        egui::Grid::new("outgrid").striped(true).num_columns(4).show(ui, |ui| {
-            for h in ["Uni.", t("Ausgang", "Output"), t("Ziel / Port", "Target / port"), "Status"] {
+        egui::Grid::new("outgrid").striped(true).num_columns(5).show(ui, |ui| {
+            for h in ["Uni.", t("Ausgang", "Output"), t("Ziel / Port", "Target / port"), "Status", t("Nur Änderungen", "Changes only")] {
                 ui.label(RichText::new(h).strong());
             }
             ui.end_row();
@@ -8121,6 +8186,19 @@ fn outputs_section(ui: &mut egui::Ui, show: &Show, shared: &Arc<Shared>, st: &mu
                 } else {
                     ui.label("");
                 }
+                // network: only send on change (+ keep-alive once a second) – for WLAN nodes
+                let is_net = matches!(kind, OutKind::ArtNet(_) | OutKind::Sacn(_));
+                let mut chg = idx.is_some_and(|i| s.outputs[i].changes_only);
+                if is_net {
+                    ui.checkbox(&mut chg, "").on_hover_text(t(
+                        "Nur senden, wenn sich etwas ändert, plus einmal pro Sekunde zur Sicherheit. Weniger Funklast für WLAN-Nodes. \
+                         ⚠ Geht ein Paket verloren, bleibt bis zu eine Sekunde ein falscher Wert stehen. Löst keine Konflikte mit anderen Sendern.",
+                        "Send only when something changes, plus once a second to be safe. Less load for WLAN nodes. \
+                         ⚠ If a packet gets lost, a wrong value stays for up to a second. Does not solve conflicts with other senders.",
+                    ));
+                } else {
+                    ui.label("");
+                }
                 ui.end_row();
 
                 // write back: Art-Net to the default IP is the default and needs no line
@@ -8135,6 +8213,17 @@ fn outputs_section(ui: &mut egui::Ui, show: &Show, shared: &Arc<Shared>, st: &mu
                         (None, k) => s.outputs.push(OutputCfg { universe: u, kind: k.clone(), changes_only: false }),
                     }
                 }
+                let want = is_net && chg;
+                match s.outputs.iter().position(|o| o.universe == u) {
+                    Some(i) => {
+                        s.outputs[i].changes_only = want;
+                        if s.outputs[i].kind == OutKind::ArtNet(None) && !want && extra == 0 {
+                            s.outputs.remove(i);
+                        }
+                    }
+                    None if want => s.outputs.push(OutputCfg { universe: u, kind: kind.clone(), changes_only: true }),
+                    None => {}
+                }
             }
         });
         // settings that only matter for some outputs: shown when one of them is used
@@ -8148,6 +8237,15 @@ fn outputs_section(ui: &mut egui::Ui, show: &Show, shared: &Arc<Shared>, st: &mu
                     skin::field(ui, |ui| ui.add(egui::DragValue::new(&mut s.sacn_priority).range(0..=200))).on_hover_text(t(
                         "0–200, Standard 100. Sendet ein Hauspult mit höherer Priorität, übernimmt es – ohne Kabel umzustecken.",
                         "0–200, default 100. If a house desk sends with a higher priority, it takes over – no re-plugging.",
+                    ));
+                    ui.add_space(8.0);
+                    ui.checkbox(&mut s.sacn_per_channel, t("Nur gepatchte Kanäle beanspruchen", "Claim only patched channels")).on_hover_text(t(
+                        "sACN-Priorität pro Kanal: unsere gepatchten Kanäle bekommen unsere Priorität, alle anderen 0 = „nicht von uns“. \
+                         Ein Empfänger, der das kann, nimmt die übrigen Kanäle von einer anderen Quelle (z. B. QLC+). \
+                         ⚠ Nicht jeder Node / jedes Pult unterstützt das – die anderen ignorieren es einfach.",
+                        "sACN per-channel priority: our patched channels get our priority, all others 0 = \"not ours\". \
+                         A receiver that supports it takes the other channels from another source (e.g. QLC+). \
+                         ⚠ Not every node / desk supports it – the others simply ignore it.",
                     ));
                     ui.add_space(16.0);
                 }
@@ -8246,110 +8344,333 @@ fn settings_help(ui: &mut egui::Ui, show: &Show) {
         });
 }
 
-fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Arc<Shared>, st: &mut UiState) {
-    let mut ip_ok = true;
+// ---------------------------------------------------------------------------
+// Inputs
+// ---------------------------------------------------------------------------
 
-    // order by how often it's needed: how it all fits together, where the light goes,
-    // which MIDI drives what – then looks, folder, REAPER, about
-    settings_help(ui, show);
-    ui.add_space(6.0);
-    outputs_section(ui, show, shared, st, &mut ip_ok);
-    ui.add_space(6.0);
-    // ---- Art-Net details (left) | nodes on the network (right) ----
-    if let Some(s) = st.settings.as_mut() {
-        let ip_text = &mut st.ip_text;
-        ui.columns(2, |cols| {
-            section(&mut cols[0], "Art-Net", |ui| {
-                egui::Grid::new("netgrid").num_columns(2).show(ui, |ui| {
-                    ui.label(t("IP des Nodes", "Node IP"));
-                    ui.horizontal(|ui| {
-                        ui.add(egui::TextEdit::singleline(ip_text).desired_width(130.0));
-                        if ui.add(skin::Key::new("Broadcast")).clicked() {
-                            *ip_text = "255.255.255.255".into();
-                        }
-                    });
-                    ui.end_row();
-                    match st_ip(ip_text) {
-                        Some(ip) => s.artnet_ip = ip,
-                        None => {
-                            ip_ok = false;
-                            ui.label("");
-                            ui.colored_label(RED, t("ungültige IP", "invalid IP"));
-                            ui.end_row();
-                        }
-                    }
-                    ui.label("Port");
-                    ui.horizontal(|ui| {
-                        skin::field(ui, |ui| ui.add(egui::DragValue::new(&mut s.artnet_port).range(1..=65535)));
-                        if ui
-                            .add_enabled(s.artnet_port != 6454, skin::Key::new(t("Standard", "Default")))
-                            .clicked()
-                        {
-                            s.artnet_port = 6454;
-                        }
-                    });
-                    ui.end_row();
-                    ui.label(t("Wiederholrate", "Refresh rate"));
-                    ui.horizontal(|ui| {
-                        skin::field(ui, |ui| ui.add(
-                            egui::DragValue::new(&mut s.refresh_hz)
-                                .range(1.0..=44.0)
-                                .speed(0.5)
-                                .suffix(" Hz"),
-                        ));
-                        if ui
-                            .add_enabled((s.refresh_hz - 40.0).abs() > 0.01, skin::Key::new(t("Standard", "Default")))
-                            .clicked()
-                        {
-                            s.refresh_hz = 40.0;
-                        }
-                    });
-                    ui.end_row();
-                    ui.label("Aftertouch");
-                    ui.checkbox(&mut s.aftertouch_input, t("Auf Aftertouch hören (Fades auf einer Note)", "Listen for aftertouch (fades on one note)"))
-                        .on_hover_text(t(
-                            "Poly Aftertouch ändert den Wert einer gehaltenen Note: im MIDI-Editor die Lane „Poly Aftertouch“ wählen und für die Note eine Kurve zeichnen.",
-                            "Poly aftertouch changes the value of a held note: pick the \"Poly Aftertouch\" lane in the MIDI editor and draw a curve for the note.",
-                        ));
-                    ui.end_row();
-                });
-                if helped(ui.add(skin::Key::new(t("Alles auf Standard", "Reset all to default"))), "Setzt alle Einstellungen dieses Bereichs zurück (noch nicht gespeichert).", "Resets all settings of this section (not saved yet).").clicked() {
-                    *ip_text = "255.255.255.255".into();
-                    s.artnet_port = 6454;
-                    s.refresh_hz = 40.0;
-                    s.aftertouch_input = true;
-                }
-                ui.add_space(4.0);
-                hint(ui, t("Die IP des Art-Net-Nodes, nicht die deines Rechners. Broadcast erreicht alle Geräte, \
-                         Unicast an die Node-IP ist zuverlässiger.", "The IP of the Art-Net node, not of your computer. Broadcast reaches every device; \
-                         unicast to the node IP is more reliable."));
-                if st_ip(ip_text).is_some_and(|ip| ip.is_broadcast() || ip.octets()[3] == 255) {
-                    ui.colored_label(
-                        YELLOW,
-                        RichText::new(t(
-                            "⚠ Broadcast: jedes Art-Net-Gerät in diesem Netz bekommt das Signal – auch eine fremde Lichtanlage in der Location. \
-                             Im eigenen Netz kein Problem; in fremden Netzen „Nodes suchen“ und deinen Node als Ziel nehmen.",
-                            "⚠ Broadcast: every Art-Net device on this network gets the signal – a venue's own lighting rig too. \
-                             Fine on your own network; on someone else's, use \"Search nodes\" and pick your node as the target.",
-                        ))
-                        .small(),
-                    );
-                }
-            });
-
-            section(&mut cols[1], t("Nodes im Netz", "Nodes on the network"), |ui| {
-                let mut mine = show.universes_in_use();
-                mine.extend(s.midi.iter().flatten().map(|m| m.universe));
-                nodes_panel(ui, shared, st_ip(ip_text), ip_text, &mine);
-            });
+fn inputs_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Arc<Shared>, st: &mut UiState) {
+    let now_ms = crate::inputs::now_ms();
+    // ---- this instance ----
+    let mut c = shared.instance();
+    let before = c.clone();
+    section(ui, t("Diese Instanz", "This instance"), |ui| {
+        ui.horizontal(|ui| {
+            ui.label(t("Rolle", "Role"));
+            let mut trig = c.trigger;
+            skin::segmented(ui, &mut trig, &[(false, t("Hauptinstanz", "Main instance")), (true, t("Trigger-Instanz", "Trigger instance"))], false);
+            c.trigger = trig;
+            ui.add_space(12.0);
+            ui.label(t("Name", "Name"));
+            ui.add(egui::TextEdit::singleline(&mut c.name).hint_text(t("z. B. Kick", "e.g. Kick")).desired_width(140.0));
         });
+        if c.trigger {
+            hint(ui, &tf!(
+                "Trigger-Instanz: sendet selbst kein DMX und lädt keinen Patch. Ihre Treffer (Audio-Trigger) und das MIDI ihrer Spur gehen an die Hauptinstanz auf diesem Rechner (OSC an 127.0.0.1:{}).",
+                "Trigger instance: sends no DMX itself and loads no patch. Its hits (audio trigger) and its track's MIDI go to the main instance on this computer (OSC to 127.0.0.1:{}).",
+                show.inputs.osc_port
+            ));
+        } else {
+            hint(ui, t(
+                "Hauptinstanz: hat den Patch und sendet. Pro Projekt genau eine. Weitere Instanzen (z. B. auf Kick, Snare, Gesang) als Trigger-Instanz einstellen – sie liefern nur Treffer.",
+                "Main instance: holds the patch and sends. Exactly one per project. Set further instances (e.g. on kick, snare, vocals) to trigger instance – they only deliver hits.",
+            ));
+        }
+        let mains = crate::inputs::main_instances();
+        if !c.trigger && mains > 1 {
+            ui.colored_label(RED, tf!(
+                "⚠ {mains} Hauptinstanzen in diesem Projekt – sie senden übereinander (Flackern). Alle bis auf eine auf „Trigger-Instanz“ stellen.",
+                "⚠ {mains} main instances in this project – they send over each other (flicker). Set all but one to \"Trigger instance\".",
+            ));
+        }
+    });
+
+    // ---- audio trigger ----
+    ui.add_space(6.0);
+    section(ui, t("Audio-Trigger", "Audio trigger"), |ui| {
+        ui.checkbox(&mut c.audio, t("Treffer im Audio der Spur als Note auslösen", "Turn hits in the track's audio into a note"));
+        hint(ui, t(
+            "Das Plugin hört auf das Audio der Spur, auf der es sitzt (es geht unverändert durch). Überschreitet der Pegel die Schwelle, kommt eine Note – wie aus dem MIDI-Editor.",
+            "The plugin listens to the audio of the track it sits on (it passes through unchanged). When the level crosses the threshold, a note comes – as from the MIDI editor.",
+        ));
+        // meter with the threshold
+        let lvl = shared.inst.level_db().clamp(-60.0, 0.0);
+        let hit_age = now_ms.saturating_sub(shared.inst.hit_ms.load(Relaxed));
+        let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width().min(420.0), 14.0), egui::Sense::hover());
+        let p = ui.painter();
+        p.rect_filled(r, 3.0, Color32::from_gray(24));
+        let x = |db: f32| r.left() + r.width() * ((db + 60.0) / 60.0);
+        p.rect_filled(egui::Rect::from_min_max(r.min, egui::pos2(x(lvl), r.max.y)), 3.0, if lvl >= c.threshold_db { YELLOW } else { GREEN.gamma_multiply(0.7) });
+        p.line_segment([egui::pos2(x(c.threshold_db), r.top() - 2.0), egui::pos2(x(c.threshold_db), r.bottom() + 2.0)], egui::Stroke::new(2.0, RED));
+        let lamp = if c.audio && hit_age < 120 { YELLOW } else { Color32::from_gray(55) };
+        p.circle_filled(egui::pos2(r.right() + 12.0, r.center().y), 5.0, lamp);
+        ui.add_space(2.0);
+        egui::Grid::new("trig").num_columns(4).show(ui, |ui| {
+            ui.label(t("Schwelle", "Threshold"));
+            skin::field(ui, |ui| ui.add(egui::DragValue::new(&mut c.threshold_db).range(-60.0..=0.0).speed(0.2).suffix(" dB")));
+            ui.label(t("Sperrzeit", "Hold-off"));
+            skin::field(ui, |ui| ui.add(egui::DragValue::new(&mut c.hold_ms).range(10.0..=2000.0).speed(1.0).suffix(" ms")))
+                .on_hover_text(t("So lange nach einem Treffer kein neuer (gegen Doppel-Auslöser).", "No new hit this long after one (against double triggers)."));
+            ui.end_row();
+            ui.label(t("MIDI-Kanal", "MIDI channel"));
+            let mut ch = c.midi_ch as u32 + 1;
+            skin::field(ui, |ui| ui.add(egui::DragValue::new(&mut ch).range(1..=16)));
+            c.midi_ch = (ch - 1) as u8;
+            ui.label(t("Note", "Note"));
+            ui.horizontal(|ui| {
+                skin::field(ui, |ui| ui.add(egui::DragValue::new(&mut c.note).range(0..=127)));
+                ui.label(RichText::new(config::note_name(c.note)).weak());
+            });
+            ui.end_row();
+            ui.label(t("Notenlänge", "Note length"));
+            skin::field(ui, |ui| ui.add(egui::DragValue::new(&mut c.gate_ms).range(10.0..=2000.0).speed(1.0).suffix(" ms")));
+            ui.label("");
+            ui.checkbox(&mut c.dynamic, t("Velocity nach Lautstärke", "Velocity by loudness"));
+            ui.end_row();
+        });
+        ui.label(RichText::new(tf!("{} Treffer bisher", "{} hits so far", shared.inst.hits.load(Relaxed))).weak().small());
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+    });
+    if c != before {
+        shared.set_instance(&c);
+        if let Ok(mut g) = params.instance.write() {
+            *g = c.to_text();
+        }
+    }
+    if c.trigger {
+        // a trigger instance has nothing else to set up
+        return;
     }
 
+    // ---- tempo ----
     ui.add_space(6.0);
+    let Some(s) = st.settings.as_mut() else { return };
+    section(ui, "Tempo", |ui| {
+        let host = f32::from_bits(shared.tempo_bits.load(Relaxed));
+        let sig = shared.time_sig.load(Relaxed);
+        let beats = f64::from_bits(shared.beat_bits.load(Relaxed));
+        ui.horizontal(|ui| {
+            let mut daw = s.inputs.fixed_bpm.is_none();
+            skin::segmented(ui, &mut daw, &[(true, t("aus der DAW", "from the DAW")), (false, t("fest", "fixed"))], false);
+            if daw {
+                s.inputs.fixed_bpm = None;
+                let txt = if host > 1.0 {
+                    let sig_txt = if sig > 0 { format!(" · {}/{}", sig >> 8, sig & 0xFF) } else { String::new() };
+                    format!("{host:.1} BPM{sig_txt}")
+                } else {
+                    t("noch kein Tempo – DAW abspielen", "no tempo yet – play the DAW").to_string()
+                };
+                ui.add(skin::Key::new(RichText::new(txt).monospace()).lcd(skin::AMBER));
+            } else {
+                let mut b = s.inputs.fixed_bpm.unwrap_or(if host > 1.0 { host.round() } else { 120.0 });
+                skin::field(ui, |ui| ui.add(egui::DragValue::new(&mut b).range(20.0..=400.0).speed(0.2).suffix(" BPM")));
+                if ui.add(skin::Key::new("Tap")).on_hover_text(t("Im Takt klicken: das Tempo aus den letzten Klicks", "Click on the beat: the tempo from the last clicks")).clicked() {
+                    let tnow = ui.input(|i| i.time);
+                    st.taps.retain(|x| tnow - *x < 3.0);
+                    st.taps.push(tnow);
+                    if st.taps.len() >= 2 {
+                        let span = st.taps.last().unwrap() - st.taps.first().unwrap();
+                        b = (60.0 * (st.taps.len() - 1) as f64 / span) as f32;
+                    }
+                }
+                s.inputs.fixed_bpm = Some(b.clamp(20.0, 400.0));
+            }
+            // beat lamp
+            let (r, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
+            let lit = shared.transport_playing.load(Relaxed) && beats.fract() < 0.15;
+            ui.painter().circle_filled(r.center(), 5.0, if lit { YELLOW } else { Color32::from_gray(55) });
+        });
+        hint(ui, t(
+            "Strobe-Kanäle können im Patch (Zeile aufklappen) „im Takt“ laufen: solange ihre Note gehalten wird, blitzt das Gerät mit Tempo × Faktor (½, 1, 2, 4, triolisch …).",
+            "Strobe channels can run \"on tempo\" in the patch (expand the line): while their note is held, the fixture flashes at tempo × factor (½, 1, 2, 4, triplets …).",
+        ));
+    });
 
+    // ---- MIDI from the DAW ----
+    ui.add_space(6.0);
+    midi_map_section(ui, s);
+    ui.horizontal(|ui| {
+        ui.checkbox(&mut s.aftertouch_input, t("Auf Aftertouch hören (Fades auf einer Note)", "Listen for aftertouch (fades on one note)")).on_hover_text(t(
+            "Poly Aftertouch ändert den Wert einer gehaltenen Note: im MIDI-Editor die Lane „Poly Aftertouch“ wählen und für die Note eine Kurve zeichnen.",
+            "Poly aftertouch changes the value of a held note: pick the \"Poly Aftertouch\" lane in the MIDI editor and draw a curve for the note.",
+        ));
+    });
 
-    // ---- row 2: MIDI mapping as a list – only what is in use, more on demand ----
-    if let Some(s) = st.settings.as_mut() {
+    // ---- MIDI devices ----
+    ui.add_space(6.0);
+    let dev_status = shared.midi_dev_status.lock().map(|g| g.clone()).unwrap_or_default();
+    section(ui, t("MIDI-Geräte", "MIDI devices"), |ui| {
+        hint(ui, t(
+            "Zusätzlich zum MIDI aus der DAW: ein Gerät direkt öffnen (Pad, Keyboard, Drum-Modul). Es steuert genauso wie Noten aus der DAW. \
+             Unter Windows kann ein Gerät nur ein Programm gleichzeitig öffnen – dann in der DAW abwählen.",
+            "Besides the DAW's MIDI: open a device directly (pad, keyboard, drum module). It drives just like notes from the DAW. \
+             On Windows only one program can open a device at a time – then deselect it in the DAW.",
+        ));
+        if ui.add(skin::Key::new(t("Geräte suchen", "Find devices"))).clicked() || st.midi_devs.is_none() {
+            st.midi_devs = Some(crate::inputs::midi_device_names());
+        }
+        let mut list: Vec<String> = match &st.midi_devs {
+            Some(Ok(v)) => v.clone(),
+            Some(Err(e)) => {
+                ui.colored_label(RED, tf!("MIDI nicht verfügbar: {e}", "MIDI not available: {e}"));
+                Vec::new()
+            }
+            None => Vec::new(),
+        };
+        for w in &s.inputs.midi_devices {
+            if !list.iter().any(|n| n.to_lowercase().contains(&w.to_lowercase())) {
+                list.push(w.clone());
+            }
+        }
+        if list.is_empty() {
+            ui.label(RichText::new(t("– keine MIDI-Eingänge gefunden –", "– no MIDI inputs found –")).weak());
+        }
+        for name in &list {
+            let wanted_idx = s.inputs.midi_devices.iter().position(|w| name.to_lowercase().contains(&w.to_lowercase()));
+            let mut on = wanted_idx.is_some();
+            ui.horizontal(|ui| {
+                if ui.checkbox(&mut on, name.as_str()).changed() {
+                    match wanted_idx {
+                        Some(i) if !on => {
+                            s.inputs.midi_devices.remove(i);
+                        }
+                        None if on => s.inputs.midi_devices.push(name.clone()),
+                        _ => {}
+                    }
+                }
+                if let Some(w) = wanted_idx.and_then(|i| s.inputs.midi_devices.get(i)) {
+                    if let Some((_, ok, txt)) = dev_status.iter().find(|(n, _, _)| n == w) {
+                        ui.colored_label(if *ok { GREEN } else { YELLOW }, txt.as_str());
+                    } else {
+                        ui.label(RichText::new(t("nach dem Speichern aktiv", "active after saving")).weak());
+                    }
+                }
+            });
+        }
+    });
+
+    // ---- OSC ----
+    ui.add_space(6.0);
+    let osc_status = shared.osc_status.lock().map(|g| g.clone()).unwrap_or_default();
+    let seen = shared.sources_seen.lock().map(|g| g.clone()).unwrap_or_default();
+    section(ui, "OSC", |ui| {
+        ui.horizontal(|ui| {
+            ui.label("Port");
+            skin::field(ui, |ui| ui.add(egui::DragValue::new(&mut s.inputs.osc_port).range(1024..=65535)));
+            ui.add_space(8.0);
+            ui.checkbox(&mut s.inputs.osc_external, t("Von anderen Geräten im Netz annehmen", "Accept from other devices on the network"));
+            if !osc_status.is_empty() {
+                ui.colored_label(if osc_status.starts_with('⚠') { YELLOW } else { GREEN }, osc_status.as_str());
+            }
+        });
+        if s.inputs.osc_external {
+            ui.colored_label(YELLOW, RichText::new(t(
+                "⚠ Jedes Gerät im selben Netz kann dann Noten und Werte schicken. In fremden Netzen (Location-WLAN) besser aus lassen.",
+                "⚠ Every device on the same network can then send notes and values. Better leave it off on someone else's network (venue WLAN).",
+            )).small());
+        }
+        hint(ui, t(
+            "Adressen: /midi2dmx/note <Kanal 1–16> <Note> <Velocity, 0 = aus> · /<Universum>/dmx/<Kanal> <0–1> (wie QLC+, braucht unten eine Eingangs-Route „osc“) · /midi2dmx/master <0–1> · /midi2dmx/blackout <0|1>",
+            "Addresses: /midi2dmx/note <channel 1–16> <note> <velocity, 0 = off> · /<universe>/dmx/<channel> <0–1> (as QLC+, needs an input route \"osc\" below) · /midi2dmx/master <0–1> · /midi2dmx/blackout <0|1>",
+        ));
+        if !seen.is_empty() {
+            ui.add_space(4.0);
+            ui.label(RichText::new(t("Trigger-Instanzen", "Trigger instances")).strong());
+            egui::Grid::new("seen").striped(true).num_columns(3).show(ui, |ui| {
+                for src in &seen {
+                    let age = now_ms.saturating_sub(src.last_ms);
+                    let lit = src.last_ms > 0 && age < 150;
+                    ui.horizontal(|ui| {
+                        let (r, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
+                        ui.painter().circle_filled(r.center(), 4.5, if lit { YELLOW } else { Color32::from_gray(55) });
+                        ui.label(src.name.as_str());
+                    });
+                    ui.label(tf!("{} Treffer", "{} hits", src.count));
+                    ui.label(RichText::new(if src.last_ms == 0 { t("verbunden", "connected").to_string() } else { tf!("vor {:.0} s", "{:.0} s ago", age as f32 / 1000.0) }).weak());
+                    ui.end_row();
+                }
+            });
+        }
+    });
+
+    // ---- DMX from the network ----
+    ui.add_space(6.0);
+    section(ui, t("DMX-Eingang (Art-Net, sACN, OSC)", "DMX input (Art-Net, sACN, OSC)"), |ui| {
+        hint(ui, t(
+            "Holt ein Universum aus dem Netz in eines von unseren – z. B. ein Pult oder QLC+ mitspielen lassen. HTP: der höhere Wert gewinnt. Vorrang: der Eingang gewinnt, wo er sendet. \
+             Durchreichen: der Eingang füllt nur Kanäle, die wir nicht gepatcht haben. Unsere eigenen Pakete werden nie gelesen (keine Schleife).",
+            "Takes a universe from the network into one of ours – e.g. let a desk or QLC+ play along. HTP: the higher value wins. Input wins: the input wins where it sends. \
+             Pass-through: the input only fills channels we have not patched. Our own packets are never read (no loop).",
+        ));
+        let mut remove = None;
+        egui::Grid::new("routes").striped(true).num_columns(6).show(ui, |ui| {
+            if !s.inputs.routes.is_empty() {
+                for h in [t("Von", "From"), t("Universum", "Universe"), "→", t("unser Universum", "our universe"), t("Regel", "Rule"), ""] {
+                    ui.label(RichText::new(h).strong());
+                }
+                ui.end_row();
+            }
+            for (i, r) in s.inputs.routes.iter_mut().enumerate() {
+                ui.push_id(("route", i), |ui| {
+                    skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("proto")
+                        .selected_text(match r.proto { config::InProto::ArtNet => "Art-Net", config::InProto::Sacn => "sACN", config::InProto::Osc => "OSC" })
+                        .width(80.0)
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut r.proto, config::InProto::ArtNet, "Art-Net");
+                            ui.selectable_value(&mut r.proto, config::InProto::Sacn, "sACN");
+                            ui.selectable_value(&mut r.proto, config::InProto::Osc, "OSC");
+                        }));
+                });
+                let mut shown = r.src_display();
+                let min = if r.proto == config::InProto::Sacn { 1 } else { 0 };
+                skin::field(ui, |ui| ui.add(egui::DragValue::new(&mut shown).range(min..=config::MAX_UNIVERSE + 1)));
+                r.src_universe = if r.proto == config::InProto::Sacn { shown.max(1) - 1 } else { shown.min(config::MAX_UNIVERSE) };
+                ui.label("→");
+                skin::field(ui, |ui| ui.add(egui::DragValue::new(&mut r.universe).range(0..=config::MAX_UNIVERSE)));
+                ui.push_id(("rule", i), |ui| {
+                    skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("rule")
+                        .selected_text(r.mode.label())
+                        .width(240.0)
+                        .show_ui(ui, |ui| {
+                            for m in config::MergeMode::ALL {
+                                ui.selectable_value(&mut r.mode, m, m.label());
+                            }
+                        }));
+                });
+                ui.horizontal(|ui| {
+                    if ui.add(skin::Key::new(RichText::new("×").size(16.0)).small().min_size(egui::vec2(28.0, 22.0))).clicked() {
+                        remove = Some(i);
+                    }
+                    let live = (0..shared::MAX_BUFS).any(|b| shared.buf_active[b].load(Relaxed) && shared.buf_universe[b].load(Relaxed) == r.universe && shared.input_live(b));
+                    if live {
+                        ui.colored_label(GREEN, t("● empfängt", "● receiving"));
+                    }
+                });
+                ui.end_row();
+            }
+        });
+        if let Some(i) = remove {
+            s.inputs.routes.remove(i);
+        }
+        if ui.add(skin::Key::new(t("+ Eingang", "+ Input"))).clicked() {
+            let u = s.midi.iter().flatten().map(|m| m.universe).next().unwrap_or(0);
+            s.inputs.routes.push(config::InputRoute { universe: u, proto: config::InProto::ArtNet, src_universe: u + 1, mode: config::MergeMode::Htp });
+        }
+        let ours: Vec<u16> = s.midi.iter().flatten().map(|m| m.universe).collect();
+        if s.inputs.routes.iter().any(|r| r.proto != config::InProto::Osc && r.src_universe == r.universe && ours.contains(&r.universe)) {
+            ui.colored_label(YELLOW, RichText::new(t(
+                "⚠ Eingang und Ausgang auf demselben Universum: das andere Gerät und wir senden auf dieselbe Adresse – am Node gibt es dann zwei Quellen.",
+                "⚠ Input and output on the same universe: the other device and we send to the same address – the node then sees two sources.",
+            )).small());
+        }
+    });
+
+    ui.add_space(6.0);
+    settings_save_bar(ui, show, shared, st, true);
+    info_line(ui, st);
+}
+
+/// MIDI channel → universe / block (in the Inputs tab)
+fn midi_map_section(ui: &mut egui::Ui, s: &mut config::Settings) {
         section(ui, t("MIDI-Kanal → Universum / Block", "MIDI channel → universe / block"), |ui| {
             hint(ui, t("Ein MIDI-Kanal hat 128 Noten und steuert damit 128 DMX-Kanäle = ein Block. \
                      Ein Universum (512 Kanäle) braucht 4 Blöcke: Block 1 = DMX 1–128, Block 2 = 129–256 usw.", "A MIDI channel has 128 notes and so drives 128 DMX channels = one block. \
@@ -8426,9 +8747,10 @@ fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &
                 }
             });
         });
-    }
+}
 
-
+/// Save / discard the working copy of config.txt (Settings and Inputs tab)
+fn settings_save_bar(ui: &mut egui::Ui, show: &Show, shared: &Arc<Shared>, st: &mut UiState, ip_ok: bool) {
     // ---- save / discard settings ----
     let dirty = st.settings != st.settings_base;
     ui.horizontal_wrapped(|ui| {
@@ -8455,6 +8777,103 @@ fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &
             ui.colored_label(YELLOW, t("ungespeicherte Änderungen", "unsaved changes"));
         }
     });
+}
+
+fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Arc<Shared>, st: &mut UiState) {
+    let mut ip_ok = true;
+
+    // order by how often it's needed: how it all fits together, where the light goes,
+    // which MIDI drives what – then looks, folder, REAPER, about
+    settings_help(ui, show);
+    ui.add_space(6.0);
+    outputs_section(ui, show, shared, st, &mut ip_ok);
+    ui.add_space(6.0);
+    // ---- Art-Net details (left) | nodes on the network (right) ----
+    if let Some(s) = st.settings.as_mut() {
+        let ip_text = &mut st.ip_text;
+        ui.columns(2, |cols| {
+            section(&mut cols[0], "Art-Net", |ui| {
+                egui::Grid::new("netgrid").num_columns(2).show(ui, |ui| {
+                    ui.label(t("IP des Nodes", "Node IP"));
+                    ui.horizontal(|ui| {
+                        ui.add(egui::TextEdit::singleline(ip_text).desired_width(130.0));
+                        if ui.add(skin::Key::new("Broadcast")).clicked() {
+                            *ip_text = "255.255.255.255".into();
+                        }
+                    });
+                    ui.end_row();
+                    match st_ip(ip_text) {
+                        Some(ip) => s.artnet_ip = ip,
+                        None => {
+                            ip_ok = false;
+                            ui.label("");
+                            ui.colored_label(RED, t("ungültige IP", "invalid IP"));
+                            ui.end_row();
+                        }
+                    }
+                    ui.label("Port");
+                    ui.horizontal(|ui| {
+                        skin::field(ui, |ui| ui.add(egui::DragValue::new(&mut s.artnet_port).range(1..=65535)));
+                        if ui
+                            .add_enabled(s.artnet_port != 6454, skin::Key::new(t("Standard", "Default")))
+                            .clicked()
+                        {
+                            s.artnet_port = 6454;
+                        }
+                    });
+                    ui.end_row();
+                    ui.label(t("Wiederholrate", "Refresh rate"));
+                    ui.horizontal(|ui| {
+                        skin::field(ui, |ui| ui.add(
+                            egui::DragValue::new(&mut s.refresh_hz)
+                                .range(1.0..=44.0)
+                                .speed(0.5)
+                                .suffix(" Hz"),
+                        ));
+                        if ui
+                            .add_enabled((s.refresh_hz - 40.0).abs() > 0.01, skin::Key::new(t("Standard", "Default")))
+                            .clicked()
+                        {
+                            s.refresh_hz = 40.0;
+                        }
+                    });
+                    ui.end_row();
+                });
+                if helped(ui.add(skin::Key::new(t("Alles auf Standard", "Reset all to default"))), "Setzt alle Einstellungen dieses Bereichs zurück (noch nicht gespeichert).", "Resets all settings of this section (not saved yet).").clicked() {
+                    *ip_text = "255.255.255.255".into();
+                    s.artnet_port = 6454;
+                    s.refresh_hz = 40.0;
+                }
+                ui.add_space(4.0);
+                hint(ui, t("Die IP des Art-Net-Nodes, nicht die deines Rechners. Broadcast erreicht alle Geräte, \
+                         Unicast an die Node-IP ist zuverlässiger.", "The IP of the Art-Net node, not of your computer. Broadcast reaches every device; \
+                         unicast to the node IP is more reliable."));
+                if st_ip(ip_text).is_some_and(|ip| ip.is_broadcast() || ip.octets()[3] == 255) {
+                    ui.colored_label(
+                        YELLOW,
+                        RichText::new(t(
+                            "⚠ Broadcast: jedes Art-Net-Gerät in diesem Netz bekommt das Signal – auch eine fremde Lichtanlage in der Location. \
+                             Im eigenen Netz kein Problem; in fremden Netzen „Nodes suchen“ und deinen Node als Ziel nehmen.",
+                            "⚠ Broadcast: every Art-Net device on this network gets the signal – a venue's own lighting rig too. \
+                             Fine on your own network; on someone else's, use \"Search nodes\" and pick your node as the target.",
+                        ))
+                        .small(),
+                    );
+                }
+            });
+
+            section(&mut cols[1], t("Nodes im Netz", "Nodes on the network"), |ui| {
+                let mut mine = show.universes_in_use();
+                mine.extend(s.midi.iter().flatten().map(|m| m.universe));
+                nodes_panel(ui, shared, st_ip(ip_text), ip_text, &mine);
+            });
+        });
+    }
+
+    ui.add_space(6.0);
+
+
+    settings_save_bar(ui, show, shared, st, ip_ok);
     info_line(ui, st);
     ui.add_space(6.0);
 
