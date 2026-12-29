@@ -166,6 +166,10 @@ impl Plugin for DmxBridge {
         // this instance's role (main / trigger) as saved in the project
         let cfg = inputs::InstanceCfg::parse(&self.params.instance.read().map(|g| g.clone()).unwrap_or_default());
         self.shared.set_instance(&cfg);
+        // the hidden ID is made once and saved with the project
+        if let Ok(mut g) = self.params.instance.write() {
+            *g = cfg.to_text();
+        }
         self.trig.set_sample_rate(buffer_config.sample_rate);
         inputs::register(&self.shared);
         // REAPER (CLAP): switch on "Prevent anticipative FX" for our track, so the light
@@ -244,29 +248,21 @@ impl Plugin for DmxBridge {
         let trigger_mode = self.shared.inst.trigger.load(std::sync::atomic::Ordering::Relaxed);
 
         // audio trigger: a hit becomes a note (main instance: directly, trigger instance: to the main one)
+        // audio trigger: hits go into the ring – the sender thread hands them to the router
+        // (main instance) or to the main instance (audio trigger instance)
         let mut hits = [None, None];
         let peaks = buffer.iter_samples().map(|mut cs| cs.iter_mut().fold(0.0f32, |m, s| m.max(s.abs())));
         self.trig.process(&self.shared.inst, peaks, &mut hits);
         for h in hits.into_iter().flatten() {
-            match (h, trigger_mode) {
-                (inputs::Hit::On(c, n, v), false) => self.shared.note_on(c, n, v),
-                (inputs::Hit::Off(c, n), false) => self.shared.note_off(c, n),
-                (inputs::Hit::On(c, n, v), true) => self.shared.ring.push(inputs::EV_ON, c, n, shared::to_dmx(v) / 2),
-                (inputs::Hit::Off(c, n), true) => self.shared.ring.push(inputs::EV_OFF, c, n, 0),
+            match h {
+                inputs::Hit::On(v) => self.shared.ring.push(inputs::EV_ON, 0, 0, (v.clamp(0.0, 1.0) * 127.0).round() as u8),
+                inputs::Hit::Off => self.shared.ring.push(inputs::EV_OFF, 0, 0, 0),
             }
         }
 
         while let Some(event) = context.next_event() {
-            // trigger instance: its track's MIDI goes to the main instance as well
+            // an audio trigger instance only makes hits; its track's MIDI is not used
             if trigger_mode {
-                let r = &self.shared.ring;
-                match event {
-                    NoteEvent::NoteOn { channel, note, velocity, .. } => r.push(inputs::EV_ON, channel, note, (velocity.clamp(0.0, 1.0) * 127.0).round() as u8),
-                    NoteEvent::NoteOff { channel, note, .. } => r.push(inputs::EV_OFF, channel, note, 0),
-                    NoteEvent::PolyPressure { channel, note, pressure, .. } => r.push(inputs::EV_AT, channel, note, (pressure.clamp(0.0, 1.0) * 127.0).round() as u8),
-                    NoteEvent::MidiCC { channel, cc, .. } => r.push(inputs::EV_CC, channel, cc, 0),
-                    _ => {}
-                }
                 continue;
             }
             match event {

@@ -6555,6 +6555,7 @@ fn qlc_import_ui(
 }
 
 fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Shared, st: &mut UiState) {
+    let seen = shared.sources_seen.lock().map(|g| g.clone()).unwrap_or_default();
     patch_files(ui, show, params, shared, st);
     ui.add_space(6.0);
 
@@ -6716,6 +6717,19 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                 }
                 ui.add_space(if i == 0 { 6.0 } else { 12.0 });
                 open_top = Some(ui.cursor().top());
+                // what drives this group from the routing ("← Kick")
+                let badges: Vec<String> = st
+                    .settings
+                    .as_ref()
+                    .map(|se| {
+                        se.inputs
+                            .wires
+                            .iter()
+                            .filter(|w| !g.is_empty() && w.dst == config::Target::Group(g.clone()))
+                            .map(|w| format!("← {}", source_label(&w.src, &seen)))
+                            .collect()
+                    })
+                    .unwrap_or_default();
                 group_band(ui, GUTTER + W.iter().sum::<f32>() + ORDER_W, |ui| {
                     let count = st.patch.iter().filter(|e| e.group.trim() == g).map(|e| e.count.max(1)).sum::<usize>();
                     if g.is_empty() {
@@ -6728,6 +6742,9 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                     if place > 0 {
                         ui.label(RichText::new(format!("· {}", config::stage_label(place))).color(INFO))
                             .on_hover_text(t("Platz in der Bühnenansicht", "Place in the stage view"));
+                    }
+                    for b in &badges {
+                        ui.label(RichText::new(b).color(INFO).small()).on_hover_text(t("Kommt aus dem Routing (Eingänge)", "Comes from the routing (Inputs)"));
                     }
                     if !g.is_empty() && ui.add(skin::Key::new("✏").small()).on_hover_text(t("Gruppen bearbeiten …", "Edit groups …")).clicked() {
                         st.groups_win = true;
@@ -8684,86 +8701,55 @@ fn settings_help(ui: &mut egui::Ui, show: &Show) {
 
 fn inputs_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Arc<Shared>, st: &mut UiState) {
     let now_ms = crate::inputs::now_ms();
-    // ---- this instance ----
+    let seen = shared.sources_seen.lock().map(|g| g.clone()).unwrap_or_default();
+    // ---- this instance: the role is the first thing ----
     let mut c = shared.instance();
     let before = c.clone();
     section(ui, t("Diese Instanz", "This instance"), |ui| {
-        ui.horizontal(|ui| {
-            ui.label(t("Rolle", "Role"));
+        ui.horizontal_wrapped(|ui| {
             let mut trig = c.trigger;
-            skin::segmented(ui, &mut trig, &[(false, t("Hauptinstanz", "Main instance")), (true, t("Trigger-Instanz", "Trigger instance"))], false);
+            skin::segmented(ui, &mut trig, &[(false, "Main Instance"), (true, "Audio Trigger Instance")], false);
             c.trigger = trig;
-            ui.add_space(12.0);
-            ui.label(t("Name", "Name"));
-            ui.add(egui::TextEdit::singleline(&mut c.name).hint_text(t("z. B. Kick", "e.g. Kick")).desired_width(140.0));
+            if c.trigger {
+                ui.add_space(12.0);
+                ui.label("Name");
+                ui.add(egui::TextEdit::singleline(&mut c.name).hint_text(t("z. B. Kick", "e.g. Kick")).desired_width(150.0));
+            }
         });
         if c.trigger {
-            hint(ui, &tf!(
-                "Trigger-Instanz: sendet selbst kein DMX und lädt keinen Patch. Ihre Treffer (Audio-Trigger) und das MIDI ihrer Spur gehen an die Hauptinstanz auf diesem Rechner (OSC an 127.0.0.1:{}).",
-                "Trigger instance: sends no DMX itself and loads no patch. Its hits (audio trigger) and its track's MIDI go to the main instance on this computer (OSC to 127.0.0.1:{}).",
-                show.inputs.osc_port
+            hint(ui, t(
+                "Diese Instanz macht nur Treffer aus dem Audio ihrer Spur und gibt sie an die Main Instance weiter. Was ein Treffer auslöst, stellst du in der Main Instance unter Eingänge → Routing ein.",
+                "This instance only turns the audio of its track into hits and hands them to the main instance. What a hit triggers is set in the main instance under Inputs → Routing.",
             ));
+            if seen_dupes(&seen, &c) {
+                ui.colored_label(YELLOW, t("⚠ Eine andere Trigger-Instanz heißt genauso – bitte anders benennen.", "⚠ Another trigger instance has the same name – please name it differently."));
+            }
         } else {
             hint(ui, t(
-                "Hauptinstanz: hat den Patch und sendet. Pro Projekt genau eine. Weitere Instanzen (z. B. auf Kick, Snare, Gesang) als Trigger-Instanz einstellen – sie liefern nur Treffer.",
-                "Main instance: holds the patch and sends. Exactly one per project. Set further instances (e.g. on kick, snare, vocals) to trigger instance – they only deliver hits.",
+                "Die Main Instance hat den Patch und sendet das Licht. Pro Projekt genau eine. Weitere Instanzen auf Kick, Snare & Co. als „Audio Trigger Instance“ einstellen.",
+                "The main instance holds the patch and sends the light. Exactly one per project. Set further instances on kick, snare & co. to \"Audio Trigger Instance\".",
             ));
-        }
-        let mains = crate::inputs::main_instances();
-        if !c.trigger && mains > 1 {
-            ui.colored_label(RED, tf!(
-                "⚠ {mains} Hauptinstanzen in diesem Projekt – sie senden übereinander (Flackern). Alle bis auf eine auf „Trigger-Instanz“ stellen.",
-                "⚠ {mains} main instances in this project – they send over each other (flicker). Set all but one to \"Trigger instance\".",
-            ));
+            let mains = crate::inputs::main_instances();
+            if mains > 1 {
+                ui.colored_label(RED, tf!(
+                    "⚠ {mains} Main Instances in diesem Projekt – sie senden übereinander (Flackern). Alle bis auf eine zur Audio Trigger Instance machen.",
+                    "⚠ {mains} main instances in this project – they send over each other (flicker). Make all but one an audio trigger instance.",
+                ));
+            }
         }
     });
-
-    // ---- audio trigger ----
-    ui.add_space(6.0);
-    section(ui, t("Audio-Trigger", "Audio trigger"), |ui| {
-        ui.checkbox(&mut c.audio, t("Treffer im Audio der Spur als Note auslösen", "Turn hits in the track's audio into a note"));
-        hint(ui, t(
-            "Das Plugin hört auf das Audio der Spur, auf der es sitzt (es geht unverändert durch). Überschreitet der Pegel die Schwelle, kommt eine Note – wie aus dem MIDI-Editor.",
-            "The plugin listens to the audio of the track it sits on (it passes through unchanged). When the level crosses the threshold, a note comes – as from the MIDI editor.",
-        ));
-        // meter with the threshold
-        let lvl = shared.inst.level_db().clamp(-60.0, 0.0);
-        let hit_age = now_ms.saturating_sub(shared.inst.hit_ms.load(Relaxed));
-        let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width().min(420.0), 14.0), egui::Sense::hover());
-        let p = ui.painter();
-        p.rect_filled(r, 3.0, Color32::from_gray(24));
-        let x = |db: f32| r.left() + r.width() * ((db + 60.0) / 60.0);
-        p.rect_filled(egui::Rect::from_min_max(r.min, egui::pos2(x(lvl), r.max.y)), 3.0, if lvl >= c.threshold_db { YELLOW } else { GREEN.gamma_multiply(0.7) });
-        p.line_segment([egui::pos2(x(c.threshold_db), r.top() - 2.0), egui::pos2(x(c.threshold_db), r.bottom() + 2.0)], egui::Stroke::new(2.0, RED));
-        let lamp = if c.audio && hit_age < 120 { YELLOW } else { Color32::from_gray(55) };
-        p.circle_filled(egui::pos2(r.right() + 12.0, r.center().y), 5.0, lamp);
-        ui.add_space(2.0);
-        egui::Grid::new("trig").num_columns(4).show(ui, |ui| {
-            ui.label(t("Schwelle", "Threshold"));
-            skin::field(ui, |ui| ui.add(egui::DragValue::new(&mut c.threshold_db).range(-60.0..=0.0).speed(0.2).suffix(" dB")));
-            ui.label(t("Sperrzeit", "Hold-off"));
-            skin::field(ui, |ui| ui.add(egui::DragValue::new(&mut c.hold_ms).range(10.0..=2000.0).speed(1.0).suffix(" ms")))
-                .on_hover_text(t("So lange nach einem Treffer kein neuer (gegen Doppel-Auslöser).", "No new hit this long after one (against double triggers)."));
-            ui.end_row();
-            ui.label(t("MIDI-Kanal", "MIDI channel"));
-            let mut ch = c.midi_ch as u32 + 1;
-            skin::field(ui, |ui| ui.add(egui::DragValue::new(&mut ch).range(1..=16)));
-            c.midi_ch = (ch - 1) as u8;
-            ui.label(t("Note", "Note"));
-            ui.horizontal(|ui| {
-                skin::field(ui, |ui| ui.add(egui::DragValue::new(&mut c.note).range(0..=127)));
-                ui.label(RichText::new(config::note_name(c.note)).weak());
-            });
-            ui.end_row();
-            ui.label(t("Notenlänge", "Note length"));
-            skin::field(ui, |ui| ui.add(egui::DragValue::new(&mut c.gate_ms).range(10.0..=2000.0).speed(1.0).suffix(" ms")));
-            ui.label("");
-            ui.checkbox(&mut c.dynamic, t("Velocity nach Lautstärke", "Velocity by loudness"));
-            ui.end_row();
+    if c.trigger {
+        ui.add_space(6.0);
+        section(ui, t("Audio-Trigger", "Audio trigger"), |ui| {
+            audio_trigger_ui(ui, shared, &mut c, now_ms);
+            let port = show.inputs.trigger_port;
+            helped(
+                ui.label(RichText::new(tf!("Gibt Treffer weiter an: Main Instance auf diesem Rechner (Local Trigger Port {port}, OSC)", "Hands hits to: the main instance on this computer (local trigger port {port}, OSC)", )).weak().small()),
+                "Der Weg geht nur über 127.0.0.1 – nichts verlässt den Rechner. Den Port stellt man in der Main Instance (Expert) um.",
+                "The way only goes over 127.0.0.1 – nothing leaves the computer. The port is changed in the main instance (Expert).",
+            );
         });
-        ui.label(RichText::new(tf!("{} Treffer bisher", "{} hits so far", shared.inst.hits.load(Relaxed))).weak().small());
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
-    });
+    }
     if c != before {
         shared.set_instance(&c);
         if let Ok(mut g) = params.instance.write() {
@@ -8771,13 +8757,57 @@ fn inputs_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Ar
         }
     }
     if c.trigger {
-        // a trigger instance has nothing else to set up
         return;
     }
 
+    let Some(s) = st.settings.as_mut() else { return };
+    // external input: the switch sits with the role – it decides what this instance takes in
+    ui.add_space(4.0);
+    ui.horizontal_wrapped(|ui| {
+        helped(
+            ui.checkbox(&mut s.inputs.external, RichText::new(t("Externe Eingänge erlauben", "Allow external input")).strong()),
+            "Alles außer dem MIDI dieser Spur: Audio-Trigger, Audio Trigger Instances, MIDI-Geräte, OSC, DMX aus dem Netz. Aus = nichts davon wird angenommen (die Einstellungen bleiben).",
+            "Everything but this track's MIDI: audio trigger, audio trigger instances, MIDI devices, OSC, DMX from the network. Off = none of it is taken in (the settings stay).",
+        );
+        if !s.inputs.external {
+            let alive: Vec<&str> = seen.iter().filter(|x| x.alive(now_ms)).map(|x| x.name.as_str()).collect();
+            if !alive.is_empty() {
+                ui.colored_label(YELLOW, tf!(
+                    "{} meldet sich – einschalten und speichern, um sie zu nutzen.",
+                    "{} is there – switch on and save to use it.",
+                    alive.join(", ")
+                ));
+            }
+        }
+    });
+    if expert() {
+        ui.horizontal(|ui| {
+            helped(
+                ui.label("Local Trigger Port (OSC)"),
+                "Hier liefern die Audio Trigger Instances ihre Treffer ab – nur auf diesem Rechner (127.0.0.1). Nur ändern, wenn ein anderes Programm den Port belegt.",
+                "Where the audio trigger instances deliver their hits – this computer only (127.0.0.1). Only change it if another program uses the port.",
+            );
+            skin::field(ui, |ui| ui.add(egui::DragValue::new(&mut s.inputs.trigger_port).range(1024..=65535)));
+            let stat = shared.osc_status.lock().map(|g| g.clone()).unwrap_or_default();
+            if !stat.is_empty() {
+                ui.colored_label(if stat.starts_with('⚠') { YELLOW } else { GREEN }, stat);
+            }
+        });
+    }
+
+    // ---- MIDI channels: the second most important thing ----
+    ui.add_space(6.0);
+    midi_map_section(ui, s);
+    ui.horizontal(|ui| {
+        helped(
+            ui.checkbox(&mut s.aftertouch_input, t("Auf Aftertouch hören (Fades auf einer Note)", "Listen for aftertouch (fades on one note)")),
+            "Poly Aftertouch ändert den Wert einer gehaltenen Note: im MIDI-Editor die Lane „Poly Aftertouch“ wählen und für die Note eine Kurve zeichnen.",
+            "Poly aftertouch changes the value of a held note: pick the \"Poly Aftertouch\" lane in the MIDI editor and draw a curve for the note.",
+        );
+    });
+
     // ---- tempo ----
     ui.add_space(6.0);
-    let Some(s) = st.settings.as_mut() else { return };
     section(ui, "Tempo", |ui| {
         let host = f32::from_bits(shared.tempo_bits.load(Relaxed));
         let sig = shared.time_sig.load(Relaxed);
@@ -8797,7 +8827,7 @@ fn inputs_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Ar
             } else {
                 let mut b = s.inputs.fixed_bpm.unwrap_or(if host > 1.0 { host.round() } else { 120.0 });
                 skin::field(ui, |ui| ui.add(egui::DragValue::new(&mut b).range(20.0..=400.0).speed(0.2).suffix(" BPM")));
-                if ui.add(skin::Key::new("Tap")).on_hover_text(t("Im Takt klicken: das Tempo aus den letzten Klicks", "Click on the beat: the tempo from the last clicks")).clicked() {
+                if helped(ui.add(skin::Key::new("Tap")), "Im Takt klicken: das Tempo aus den letzten Klicks", "Click on the beat: the tempo from the last clicks").clicked() {
                     let tnow = ui.input(|i| i.time);
                     st.taps.retain(|x| tnow - *x < 3.0);
                     st.taps.push(tnow);
@@ -8808,41 +8838,389 @@ fn inputs_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Ar
                 }
                 s.inputs.fixed_bpm = Some(b.clamp(20.0, 400.0));
             }
-            // beat lamp
             let (r, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
             let lit = shared.transport_playing.load(Relaxed) && beats.fract() < 0.15;
             ui.painter().circle_filled(r.center(), 5.0, if lit { YELLOW } else { Color32::from_gray(55) });
         });
         hint(ui, t(
-            "Strobe-Kanäle können im Patch (Zeile aufklappen) „im Takt“ laufen: solange ihre Note gehalten wird, blitzt das Gerät mit Tempo × Faktor (½, 1, 2, 4, triolisch …).",
-            "Strobe channels can run \"on tempo\" in the patch (expand the line): while their note is held, the fixture flashes at tempo × factor (½, 1, 2, 4, triplets …).",
+            "Das Tempo kann im Routing Licht pulsen lassen (z. B. „Tempo ×1“ → Gruppe). Strobe-Kanäle laufen zusätzlich im Patch „im Takt“.",
+            "In the routing the tempo can pulse light (e.g. \"Tempo ×1\" → group). Strobe channels can also run \"on tempo\" in the patch.",
         ));
     });
 
-    // ---- MIDI from the DAW ----
+    // ---- routing ----
     ui.add_space(6.0);
-    midi_map_section(ui, s);
-    ui.horizontal(|ui| {
-        ui.checkbox(&mut s.aftertouch_input, t("Auf Aftertouch hören (Fades auf einer Note)", "Listen for aftertouch (fades on one note)")).on_hover_text(t(
-            "Poly Aftertouch ändert den Wert einer gehaltenen Note: im MIDI-Editor die Lane „Poly Aftertouch“ wählen und für die Note eine Kurve zeichnen.",
-            "Poly aftertouch changes the value of a held note: pick the \"Poly Aftertouch\" lane in the MIDI editor and draw a curve for the note.",
-        ));
-    });
+    let groups: Vec<String> = all_groups(&st.patch, &st.extra_groups).into_iter().map(|(g, _)| g).filter(|g| !g.is_empty()).collect();
+    let devices: Vec<String> = show.fixtures.iter().map(|f| f.name.clone()).collect();
+    routing_section(ui, s, &seen, &groups, &devices, now_ms);
 
-    // ---- MIDI devices ----
-    ui.add_space(6.0);
-    let dev_status = shared.midi_dev_status.lock().map(|g| g.clone()).unwrap_or_default();
-    section(ui, t("MIDI-Geräte", "MIDI devices"), |ui| {
-        hint(ui, t(
-            "Zusätzlich zum MIDI aus der DAW: ein Gerät direkt öffnen (Pad, Keyboard, Drum-Modul). Es steuert genauso wie Noten aus der DAW. \
-             Unter Windows kann ein Gerät nur ein Programm gleichzeitig öffnen – dann in der DAW abwählen.",
-            "Besides the DAW's MIDI: open a device directly (pad, keyboard, drum module). It drives just like notes from the DAW. \
-             On Windows only one program can open a device at a time – then deselect it in the DAW.",
-        ));
-        if ui.add(skin::Key::new(t("Geräte suchen", "Find devices"))).clicked() || st.midi_devs.is_none() {
-            st.midi_devs = Some(crate::inputs::midi_device_names());
+    if s.inputs.external {
+        // ---- sources from outside ----
+        ui.add_space(6.0);
+        section(ui, t("Audio-Trigger dieser Spur", "Audio trigger of this track"), |ui| {
+            audio_trigger_ui(ui, shared, &mut c, now_ms);
+            if !s.inputs.wires.iter().any(|w| w.src == config::Source::OwnAudio) {
+                ui.label(RichText::new(t("nicht geroutet – im Routing „Audio dieser Spur“ wählen", "not routed – pick \"Audio of this track\" in the routing")).weak().small());
+            }
+        });
+        if c != before {
+            shared.set_instance(&c);
+            if let Ok(mut g) = params.instance.write() {
+                *g = c.to_text();
+            }
         }
-        let mut list: Vec<String> = match &st.midi_devs {
+        ui.add_space(6.0);
+        section(ui, "Audio Trigger Instances", |ui| {
+            if seen.is_empty() {
+                ui.label(RichText::new(t(
+                    "Noch keine. Das Plugin auf eine weitere Spur legen (Kick, Snare …) und dort „Audio Trigger Instance“ wählen – sie erscheint dann hier von selbst.",
+                    "None yet. Put the plugin on another track (kick, snare …) and choose \"Audio Trigger Instance\" there – it then shows up here by itself.",
+                )).weak());
+            }
+            let mut add: Option<config::Source> = None;
+            egui::Grid::new("seen").striped(true).num_columns(4).show(ui, |ui| {
+                for src in &seen {
+                    let alive = src.alive(now_ms);
+                    let lit = alive && now_ms.saturating_sub(src.last_hit_ms) < 150;
+                    ui.horizontal(|ui| {
+                        let (r, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
+                        let col = if lit { YELLOW } else if alive { Color32::from_rgb(40, 80, 50) } else { Color32::from_gray(55) };
+                        ui.painter().circle_filled(r.center(), 4.5, col);
+                        let name = RichText::new(src.name.as_str()).strong();
+                        ui.label(if alive { name } else { name.color(Color32::from_gray(120)) });
+                    });
+                    if !alive {
+                        ui.label(RichText::new(t("nicht erreichbar", "not reachable")).weak());
+                    } else if src.bypassed {
+                        ui.colored_label(YELLOW, t("umgangen (Bypass)", "bypassed"));
+                    } else {
+                        ui.label(tf!("{} Treffer", "{} hits", src.hits));
+                    }
+                    let routed = s.inputs.wires.iter().any(|w| matches!(&w.src, config::Source::Trigger { id, .. } if id == &src.id));
+                    if routed {
+                        ui.label(RichText::new(t("geroutet", "routed")).color(GREEN));
+                    } else {
+                        ui.label(RichText::new(t("nicht geroutet", "not routed")).color(YELLOW));
+                    }
+                    if !routed && ui.add(skin::Key::new(t("+ routen", "+ route")).small()).clicked() {
+                        add = Some(config::Source::Trigger { id: src.id.clone(), name: src.name.clone() });
+                    } else if routed {
+                        ui.label("");
+                    }
+                    ui.end_row();
+                }
+            });
+            let mut names: Vec<&str> = seen.iter().filter(|x| x.alive(now_ms)).map(|x| x.name.as_str()).collect();
+            names.sort_unstable();
+            if names.windows(2).any(|w| w[0] == w[1]) {
+                ui.colored_label(YELLOW, t("⚠ Zwei Instanzen heißen gleich – in einer davon den Namen ändern.", "⚠ Two instances have the same name – rename one of them."));
+            }
+            if let Some(src) = add {
+                let dst = groups.first().map(|g| config::Target::Group(g.clone())).or_else(|| devices.first().map(|d| config::Target::Device(d.clone())));
+                if let Some(dst) = dst {
+                    s.inputs.wires.push(config::Wire { src, dst, mode: config::HitMode::Momentary, level: None });
+                }
+            }
+        });
+
+        // ---- input devices ----
+        ui.add_space(6.0);
+        input_devices_section(ui, shared, s, st_midi_devs(&mut st.midi_devs));
+
+        // ---- DMX from the network ----
+        ui.add_space(6.0);
+        dmx_input_section(ui, shared, s);
+    }
+
+    ui.add_space(6.0);
+    settings_save_bar(ui, show, shared, st, true);
+    info_line(ui, st);
+}
+
+/// the cached device list (scanned once when the tab opens)
+fn st_midi_devs(cache: &mut Option<Result<Vec<String>, String>>) -> &mut Option<Result<Vec<String>, String>> {
+    cache
+}
+
+fn seen_dupes(seen: &[crate::inputs::SourceSeen], me: &crate::inputs::InstanceCfg) -> bool {
+    let n = me.name.trim();
+    !n.is_empty() && seen.iter().any(|x| x.id != me.id && x.name.trim() == n)
+}
+
+/// Meter with two handles (upper = on, lower = off) to drag, plus the numbers
+fn audio_trigger_ui(ui: &mut egui::Ui, shared: &Shared, c: &mut crate::inputs::InstanceCfg, now_ms: u64) {
+    ui.checkbox(&mut c.audio, t("Treffer im Audio der Spur erkennen", "Detect hits in the track's audio"));
+    let lvl = shared.inst.level_db().clamp(-60.0, 0.0);
+    let hit_age = now_ms.saturating_sub(shared.inst.hit_ms.load(Relaxed));
+    let w = ui.available_width().min(460.0);
+    let (r, resp) = ui.allocate_exact_size(egui::vec2(w, 26.0), egui::Sense::click_and_drag());
+    let bar = egui::Rect::from_min_max(egui::pos2(r.left(), r.top() + 6.0), egui::pos2(r.right(), r.bottom() - 6.0));
+    let x = |db: f32| bar.left() + bar.width() * ((db.clamp(-60.0, 0.0) + 60.0) / 60.0);
+    let db_at = |px: f32| ((px - bar.left()) / bar.width() * 60.0 - 60.0).clamp(-60.0, 0.0);
+    // which handle is held: the nearer one at the moment of grabbing
+    let id = ui.id().with("trig_handle");
+    if resp.drag_started() || resp.clicked() {
+        if let Some(p) = resp.interact_pointer_pos() {
+            let which = (p.x - x(c.on_db)).abs() <= (p.x - x(c.off_db)).abs();
+            ui.memory_mut(|m| m.data.insert_temp(id, which));
+        }
+    }
+    if resp.dragged() || resp.clicked() {
+        if let Some(p) = resp.interact_pointer_pos() {
+            let upper = ui.memory(|m| m.data.get_temp::<bool>(id)).unwrap_or(true);
+            let v = (db_at(p.x) * 2.0).round() / 2.0;
+            if upper {
+                c.on_db = v.max(-60.0);
+                c.off_db = c.off_db.min(c.on_db);
+            } else {
+                c.off_db = v.min(c.on_db);
+            }
+        }
+    }
+    let p = ui.painter();
+    p.rect_filled(bar, 3.0, Color32::from_gray(24));
+    // the band between the thresholds: the hysteresis
+    p.rect_filled(egui::Rect::from_min_max(egui::pos2(x(c.off_db), bar.top()), egui::pos2(x(c.on_db), bar.bottom())), 0.0, skin::AMBER.gamma_multiply(0.15));
+    let on = shared.inst.hit_on.load(Relaxed);
+    p.rect_filled(egui::Rect::from_min_max(bar.min, egui::pos2(x(lvl), bar.max.y)), 3.0, if on { YELLOW } else { GREEN.gamma_multiply(0.7) });
+    for (db, col) in [(c.on_db, RED), (c.off_db, skin::ORANGE)] {
+        let xx = x(db);
+        p.line_segment([egui::pos2(xx, r.top()), egui::pos2(xx, r.bottom())], egui::Stroke::new(2.0, col));
+        p.circle_filled(egui::pos2(xx, r.top() + 3.0), 3.5, col);
+    }
+    let lamp = if c.audio && hit_age < 120 { YELLOW } else { Color32::from_gray(55) };
+    p.circle_filled(egui::pos2(r.right() + 12.0, bar.center().y), 5.0, lamp);
+    helped(
+        resp,
+        "Griffe ziehen: rot = Treffer an (oben), orange = wieder aus (unten). Der Abstand dazwischen ist die Hysterese – so flattert es nicht.",
+        "Drag the handles: red = hit on (upper), orange = off again (lower). The gap between them is the hysteresis – so it doesn't flutter.",
+    );
+    egui::Grid::new(ui.id().with("trig")).num_columns(6).show(ui, |ui| {
+        ui.colored_label(RED, t("An ab", "On above"));
+        skin::field(ui, |ui| ui.add(egui::DragValue::new(&mut c.on_db).range(-60.0..=0.0).speed(0.2).suffix(" dB")));
+        ui.colored_label(skin::ORANGE, t("Aus unter", "Off below"));
+        skin::field(ui, |ui| ui.add(egui::DragValue::new(&mut c.off_db).range(-72.0..=0.0).speed(0.2).suffix(" dB")));
+        helped(
+            ui.label("Hold-Off"),
+            "So lange nach einem Treffer kein neuer – gegen Doppel-Auslöser (z. B. Nachschwingen der Snare).",
+            "No new hit this long after one – against double triggers (e.g. the snare ringing on).",
+        );
+        skin::field(ui, |ui| ui.add(egui::DragValue::new(&mut c.hold_ms).range(10.0..=2000.0).speed(1.0).suffix(" ms")));
+        ui.end_row();
+    });
+    c.off_db = c.off_db.min(c.on_db);
+    ui.label(RichText::new(tf!("{} Treffer bisher", "{} hits so far", shared.inst.hits.load(Relaxed))).weak().small());
+    ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+}
+
+fn source_label(src: &config::Source, seen: &[crate::inputs::SourceSeen]) -> String {
+    let note = |n: &Option<(u8, u8)>| n.map_or(String::new(), |(c, n)| tf!(" · Kanal {} Note {}", " · channel {} note {}", c + 1, n));
+    match src {
+        config::Source::Trigger { id, name } => {
+            let now = seen.iter().find(|x| &x.id == id).map_or(name.as_str(), |x| x.name.as_str());
+            format!("🥁 {now}")
+        }
+        config::Source::OwnAudio => t("Audio dieser Spur", "Audio of this track").into(),
+        config::Source::Tempo(f) if *f <= 0.0 => t("Tempo: jeder Takt", "Tempo: every bar").into(),
+        config::Source::Tempo(f) => {
+            let l = config::TEMPO_FACTORS.iter().find(|(v, _)| (v - f).abs() < 1e-3).map_or(format!("{f}"), |(_, l)| l.to_string());
+            format!("Tempo ×{l}")
+        }
+        config::Source::MidiDevice { name, note: n } => format!("MIDI: {name}{}", note(n)),
+        config::Source::Osc { note: n } => format!("OSC{}", note(n)),
+    }
+}
+
+fn target_label(dst: &config::Target) -> String {
+    match dst {
+        config::Target::Group(g) => tf!("Gruppe {g}", "Group {g}"),
+        config::Target::Device(d) => tf!("Gerät {d}", "Device {d}"),
+        config::Target::Note(c, n) => tf!("MIDI-Kanal {} · Note {}", "MIDI channel {} · note {}", c + 1, n),
+        config::Target::Midi => t("wie MIDI aus der DAW", "like MIDI from the DAW").into(),
+    }
+}
+
+/// Source → target, how and how strong. Only what is here has an effect.
+fn routing_section(ui: &mut egui::Ui, s: &mut config::Settings, seen: &[crate::inputs::SourceSeen], groups: &[String], devices: &[String], now_ms: u64) {
+    section(ui, t("Routing – was löst was aus", "Routing – what triggers what"), |ui| {
+        hint(ui, t(
+            "Eine Zeile pro Verbindung: Quelle → Ziel. Nur was hier steht, wirkt. Ziele sind Gruppen oder Geräte aus dem Patch (deren Helligkeit) oder eine MIDI-Note.",
+            "One row per connection: source → target. Only what is here has an effect. Targets are groups or devices from the patch (their brightness) or a MIDI note.",
+        ));
+        // what can be a source right now
+        let mut sources: Vec<config::Source> = vec![config::Source::Tempo(1.0), config::Source::Tempo(2.0), config::Source::Tempo(0.0)];
+        if s.inputs.external {
+            sources.push(config::Source::OwnAudio);
+            for x in seen.iter().filter(|x| x.alive(now_ms)) {
+                sources.push(config::Source::Trigger { id: x.id.clone(), name: x.name.clone() });
+            }
+            for d in &s.inputs.midi_devices {
+                sources.push(config::Source::MidiDevice { name: d.clone(), note: None });
+            }
+            if s.inputs.osc.is_some() {
+                sources.push(config::Source::Osc { note: None });
+            }
+        }
+        let mut targets: Vec<config::Target> = groups.iter().map(|g| config::Target::Group(g.clone())).collect();
+        targets.extend(devices.iter().map(|d| config::Target::Device(d.clone())));
+        targets.push(config::Target::Note(0, 0));
+        let mut remove = None;
+        egui::Grid::new("wires").striped(true).num_columns(6).spacing([8.0, 6.0]).show(ui, |ui| {
+            if !s.inputs.wires.is_empty() {
+                for h in [t("Quelle", "Source"), "", t("Ziel", "Target"), t("Modus", "Mode"), t("Stärke", "Strength"), ""] {
+                    ui.label(RichText::new(h).strong().color(head_text()));
+                }
+                ui.end_row();
+            }
+            for (i, w) in s.inputs.wires.iter_mut().enumerate() {
+                ui.push_id(("wire", i), |ui| {
+                    ui.horizontal(|ui| {
+                        let inactive = !s.inputs.external && !matches!(w.src, config::Source::Tempo(_));
+                        skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("src")
+                            .selected_text(RichText::new(source_label(&w.src, seen)).color(if inactive { Color32::from_gray(120) } else { Color32::from_gray(230) }))
+                            .width(190.0)
+                            .show_ui(ui, |ui| {
+                                for x in &sources {
+                                    let same = std::mem::discriminant(x) == std::mem::discriminant(&w.src);
+                                    if ui.selectable_label(same && *x == w.src, source_label(x, seen)).clicked() {
+                                        w.src = x.clone();
+                                    }
+                                }
+                                for f in config::TEMPO_FACTORS.iter().map(|x| x.0).filter(|f| ![1.0, 2.0].contains(f)) {
+                                    let x = config::Source::Tempo(f);
+                                    if ui.selectable_label(w.src == x, source_label(&x, seen)).clicked() {
+                                        w.src = x;
+                                    }
+                                }
+                            }));
+                        // MIDI devices / OSC: all notes or one
+                        if let config::Source::MidiDevice { note, .. } | config::Source::Osc { note } = &mut w.src {
+                            let mut one = note.is_some();
+                            if ui.checkbox(&mut one, t("eine Note", "one note")).changed() {
+                                *note = one.then_some((0, 36));
+                            }
+                            if let Some((c, n)) = note {
+                                let mut c1 = *c + 1;
+                                skin::field(ui, |ui| ui.add(egui::DragValue::new(&mut c1).range(1..=16).prefix("Ch ")));
+                                *c = c1 - 1;
+                                skin::field(ui, |ui| ui.add(egui::DragValue::new(n).range(0..=127)));
+                            }
+                        }
+                        if inactive {
+                            ui.label(RichText::new(t("(extern aus)", "(external off)")).weak().small());
+                        }
+                    });
+                    ui.label("→");
+                    ui.horizontal(|ui| {
+                        let midi_ok = matches!(w.src, config::Source::MidiDevice { .. } | config::Source::Osc { .. });
+                        skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("dst")
+                            .selected_text(target_label(&w.dst))
+                            .width(170.0)
+                            .show_ui(ui, |ui| {
+                                for x in &targets {
+                                    let label = if matches!(x, config::Target::Note(..)) { t("MIDI-Note …", "MIDI note …").to_string() } else { target_label(x) };
+                                    let sel = match (x, &w.dst) {
+                                        (config::Target::Note(..), config::Target::Note(..)) => true,
+                                        _ => x == &w.dst,
+                                    };
+                                    if ui.selectable_label(sel, label).clicked() && !sel {
+                                        w.dst = x.clone();
+                                    }
+                                }
+                                if midi_ok && ui.selectable_label(w.dst == config::Target::Midi, target_label(&config::Target::Midi)).clicked() {
+                                    w.dst = config::Target::Midi;
+                                }
+                            }));
+                        if let config::Target::Note(c, n) = &mut w.dst {
+                            let mut c1 = *c + 1;
+                            skin::field(ui, |ui| ui.add(egui::DragValue::new(&mut c1).range(1..=16).prefix("Ch ")));
+                            *c = c1 - 1;
+                            skin::field(ui, |ui| ui.add(egui::DragValue::new(n).range(0..=127)));
+                        }
+                        if !midi_ok && w.dst == config::Target::Midi {
+                            w.dst = targets.first().cloned().unwrap_or(config::Target::Note(0, 0));
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        let kind = match w.mode {
+                            config::HitMode::Momentary => 0u8,
+                            config::HitMode::OneShot(_) => 1,
+                            config::HitMode::Latch => 2,
+                        };
+                        let mut k = kind;
+                        skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("mode")
+                            .selected_text(["Momentary", "One-Shot", "Latch"][k as usize])
+                            .width(100.0)
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(&mut k, 0, "Momentary").on_hover_text(t("An, solange die Quelle an ist – ein langer Ton zieht durch.", "On as long as the source is on – a long note keeps going."));
+                                ui.selectable_value(&mut k, 1, "One-Shot").on_hover_text(t("Kurz an, feste Länge – egal wie lang der Ton ist.", "Briefly on, fixed length – however long the note is."));
+                                ui.selectable_value(&mut k, 2, "Latch").on_hover_text(t("Jeder Treffer schaltet an bzw. aus.", "Each hit switches on or off."));
+                            }));
+                        if k != kind {
+                            w.mode = match k {
+                                0 => config::HitMode::Momentary,
+                                1 => config::HitMode::OneShot(120),
+                                _ => config::HitMode::Latch,
+                            };
+                        }
+                        if let config::HitMode::OneShot(ms) = &mut w.mode {
+                            skin::field(ui, |ui| ui.add(egui::DragValue::new(ms).range(10..=10000).suffix(" ms")));
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        let mut fixed = w.level.is_some();
+                        skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("lvl")
+                            .selected_text(if fixed { t("fest", "fixed") } else { t("nach Stärke", "by strength") })
+                            .width(90.0)
+                            .show_ui(ui, |ui| {
+                                ui.selectable_value(&mut fixed, false, t("nach Stärke", "by strength"));
+                                ui.selectable_value(&mut fixed, true, t("fest", "fixed"));
+                            }));
+                        match (fixed, &mut w.level) {
+                            (true, None) => w.level = Some(100),
+                            (false, Some(_)) => w.level = None,
+                            _ => {}
+                        }
+                        if let Some(p) = &mut w.level {
+                            skin::field(ui, |ui| ui.add(egui::DragValue::new(p).range(0..=100).suffix(" %")));
+                        }
+                    });
+                    if ui.add(skin::Key::new(RichText::new("×").size(16.0)).small().min_size(egui::vec2(28.0, 22.0))).on_hover_text(t("Zeile entfernen", "Remove row")).clicked() {
+                        remove = Some(i);
+                    }
+                });
+                ui.end_row();
+            }
+        });
+        if let Some(i) = remove {
+            s.inputs.wires.remove(i);
+        }
+        let dst = groups.first().map(|g| config::Target::Group(g.clone())).or_else(|| devices.first().map(|d| config::Target::Device(d.clone())));
+        if ui.add_enabled(dst.is_some(), skin::Key::new(t("+ Verbindung", "+ Connection"))).on_disabled_hover_text(t("Erst Geräte in den Patch legen.", "Add fixtures to the patch first.")).clicked() {
+            if let Some(dst) = dst {
+                let src = if s.inputs.external { seen.iter().find(|x| x.alive(now_ms)).map(|x| config::Source::Trigger { id: x.id.clone(), name: x.name.clone() }) } else { None };
+                s.inputs.wires.push(config::Wire { src: src.unwrap_or(config::Source::Tempo(1.0)), dst, mode: config::HitMode::Momentary, level: None });
+            }
+        }
+    });
+}
+
+/// MIDI devices and the OSC input device
+fn input_devices_section(ui: &mut egui::Ui, shared: &Shared, s: &mut config::Settings, cache: &mut Option<Result<Vec<String>, String>>) {
+    let dev_status = shared.midi_dev_status.lock().map(|g| g.clone()).unwrap_or_default();
+    let osc_stat = shared.osc_dev_status.lock().map(|g| g.clone()).unwrap_or_default();
+    section(ui, t("Eingangsgeräte", "Input devices"), |ui| {
+        hint(ui, t(
+            "Geräte, die das Plugin direkt öffnet. Sie wirken erst, wenn sie im Routing stehen.",
+            "Devices the plugin opens directly. They only act once they are in the routing.",
+        ));
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(t("MIDI-Geräte", "MIDI devices")).strong());
+            if ui.add(skin::Key::new(t("Suchen", "Find")).small()).clicked() || cache.is_none() {
+                *cache = Some(crate::inputs::midi_device_names());
+            }
+        });
+        let mut list: Vec<String> = match cache.as_ref() {
             Some(Ok(v)) => v.clone(),
             Some(Err(e)) => {
                 ui.colored_label(RED, tf!("MIDI nicht verfügbar: {e}", "MIDI not available: {e}"));
@@ -8872,74 +9250,58 @@ fn inputs_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Ar
                     }
                 }
                 if let Some(w) = wanted_idx.and_then(|i| s.inputs.midi_devices.get(i)) {
-                    if let Some((_, ok, txt)) = dev_status.iter().find(|(n, _, _)| n == w) {
-                        ui.colored_label(if *ok { GREEN } else { YELLOW }, txt.as_str());
-                    } else {
-                        ui.label(RichText::new(t("nach dem Speichern aktiv", "active after saving")).weak());
+                    match dev_status.iter().find(|(n, _, _)| n == w) {
+                        Some((_, ok, txt)) => {
+                            ui.colored_label(if *ok { GREEN } else { YELLOW }, txt.as_str());
+                        }
+                        None => {
+                            ui.label(RichText::new(t("nach dem Speichern aktiv", "active after saving")).weak());
+                        }
                     }
                 }
             });
         }
-    });
-
-    // ---- OSC ----
-    ui.add_space(6.0);
-    let osc_status = shared.osc_status.lock().map(|g| g.clone()).unwrap_or_default();
-    let seen = shared.sources_seen.lock().map(|g| g.clone()).unwrap_or_default();
-    section(ui, "OSC", |ui| {
+        hint(ui, t("Unter Windows kann ein MIDI-Gerät nur ein Programm gleichzeitig öffnen – dann in der DAW abwählen.", "On Windows only one program can open a MIDI device at a time – then deselect it in the DAW."));
+        ui.add_space(6.0);
         ui.horizontal(|ui| {
-            ui.label("Port");
-            skin::field(ui, |ui| ui.add(egui::DragValue::new(&mut s.inputs.osc_port).range(1024..=65535)));
-            ui.add_space(8.0);
-            ui.checkbox(&mut s.inputs.osc_external, t("Von anderen Geräten im Netz annehmen", "Accept from other devices on the network"));
-            if !osc_status.is_empty() {
-                ui.colored_label(if osc_status.starts_with('⚠') { YELLOW } else { GREEN }, osc_status.as_str());
+            let mut on = s.inputs.osc.is_some();
+            if ui.checkbox(&mut on, RichText::new(t("OSC von anderen Geräten", "OSC from other devices")).strong()).changed() {
+                s.inputs.osc = on.then_some(config::OSC_DEVICE_PORT);
+            }
+            if let Some(p) = &mut s.inputs.osc {
+                ui.label("Port");
+                skin::field(ui, |ui| ui.add(egui::DragValue::new(p).range(1024..=65535)));
+                if !osc_stat.is_empty() {
+                    ui.colored_label(if osc_stat.starts_with('⚠') { YELLOW } else { GREEN }, osc_stat.as_str());
+                }
             }
         });
-        if s.inputs.osc_external {
+        if s.inputs.osc.is_some() {
             ui.colored_label(YELLOW, RichText::new(t(
-                "⚠ Jedes Gerät im selben Netz kann dann Noten und Werte schicken. In fremden Netzen (Location-WLAN) besser aus lassen.",
-                "⚠ Every device on the same network can then send notes and values. Better leave it off on someone else's network (venue WLAN).",
+                "⚠ Jedes Gerät im selben Netz kann dann schicken. In fremden Netzen (Location-WLAN) besser aus lassen.",
+                "⚠ Every device on the same network can then send. Better leave it off on someone else's network (venue WLAN).",
             )).small());
-        }
-        hint(ui, t(
-            "Adressen: /midi2dmx/note <Kanal 1–16> <Note> <Velocity, 0 = aus> · /<Universum>/dmx/<Kanal> <0–1> (wie QLC+, braucht unten eine Eingangs-Route „osc“) · /midi2dmx/master <0–1> · /midi2dmx/blackout <0|1>",
-            "Addresses: /midi2dmx/note <channel 1–16> <note> <velocity, 0 = off> · /<universe>/dmx/<channel> <0–1> (as QLC+, needs an input route \"osc\" below) · /midi2dmx/master <0–1> · /midi2dmx/blackout <0|1>",
-        ));
-        if !seen.is_empty() {
-            ui.add_space(4.0);
-            ui.label(RichText::new(t("Trigger-Instanzen", "Trigger instances")).strong());
-            egui::Grid::new("seen").striped(true).num_columns(3).show(ui, |ui| {
-                for src in &seen {
-                    let age = now_ms.saturating_sub(src.last_ms);
-                    let lit = src.last_ms > 0 && age < 150;
-                    ui.horizontal(|ui| {
-                        let (r, _) = ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
-                        ui.painter().circle_filled(r.center(), 4.5, if lit { YELLOW } else { Color32::from_gray(55) });
-                        ui.label(src.name.as_str());
-                    });
-                    ui.label(tf!("{} Treffer", "{} hits", src.count));
-                    ui.label(RichText::new(if src.last_ms == 0 { t("verbunden", "connected").to_string() } else { tf!("vor {:.0} s", "{:.0} s ago", age as f32 / 1000.0) }).weak());
-                    ui.end_row();
-                }
-            });
+            helped(
+                ui.label(RichText::new(t("Welche OSC-Adressen? (Hilfe-Modus)", "Which OSC addresses? (help mode)")).weak().small()),
+                "/midi2dmx/note <Kanal 1–16> <Note> <Velocity, 0 = aus> · /midi2dmx/master <0–1> · /midi2dmx/blackout <0|1> · /<Universum>/dmx/<Kanal> <0–1> wie QLC+ (braucht einen DMX-Eingang „OSC“)",
+                "/midi2dmx/note <channel 1–16> <note> <velocity, 0 = off> · /midi2dmx/master <0–1> · /midi2dmx/blackout <0|1> · /<universe>/dmx/<channel> <0–1> as QLC+ (needs a DMX input \"OSC\")",
+            );
         }
     });
+}
 
-    // ---- DMX from the network ----
-    ui.add_space(6.0);
+/// DMX from the network into our universes
+fn dmx_input_section(ui: &mut egui::Ui, shared: &Shared, s: &mut config::Settings) {
     section(ui, t("DMX-Eingang (Art-Net, sACN, OSC)", "DMX input (Art-Net, sACN, OSC)"), |ui| {
         hint(ui, t(
-            "Holt ein Universum aus dem Netz in eines von unseren – z. B. ein Pult oder QLC+ mitspielen lassen. HTP: der höhere Wert gewinnt. Vorrang: der Eingang gewinnt, wo er sendet. \
-             Durchreichen: der Eingang füllt nur Kanäle, die wir nicht gepatcht haben. Unsere eigenen Pakete werden nie gelesen (keine Schleife).",
-            "Takes a universe from the network into one of ours – e.g. let a desk or QLC+ play along. HTP: the higher value wins. Input wins: the input wins where it sends. \
-             Pass-through: the input only fills channels we have not patched. Our own packets are never read (no loop).",
+            "Holt ein Universum aus dem Netz in eines von unseren – z. B. ein Pult oder QLC+ mitspielen lassen. Unsere eigenen Pakete werden nie gelesen (keine Schleife).",
+            "Takes a universe from the network into one of ours – e.g. let a desk or QLC+ play along. Our own packets are never read (no loop).",
         ));
         let mut remove = None;
         egui::Grid::new("routes").striped(true).num_columns(6).show(ui, |ui| {
             if !s.inputs.routes.is_empty() {
                 for h in [t("Von", "From"), t("Universum", "Universe"), "→", t("unser Universum", "our universe"), t("Regel", "Rule"), ""] {
-                    ui.label(RichText::new(h).strong());
+                    ui.label(RichText::new(h).strong().color(head_text()));
                 }
                 ui.end_row();
             }
@@ -8985,7 +9347,7 @@ fn inputs_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Ar
         if let Some(i) = remove {
             s.inputs.routes.remove(i);
         }
-        if ui.add(skin::Key::new(t("+ Eingang", "+ Input"))).clicked() {
+        if ui.add(skin::Key::new(t("+ DMX-Eingang", "+ DMX input"))).clicked() {
             let u = s.midi.iter().flatten().map(|m| m.universe).next().unwrap_or(0);
             s.inputs.routes.push(config::InputRoute { universe: u, proto: config::InProto::ArtNet, src_universe: u + 1, mode: config::MergeMode::Htp });
         }
@@ -8997,10 +9359,6 @@ fn inputs_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Ar
             )).small());
         }
     });
-
-    ui.add_space(6.0);
-    settings_save_bar(ui, show, shared, st, true);
-    info_line(ui, st);
 }
 
 /// MIDI channel → universe / block (in the Inputs tab)

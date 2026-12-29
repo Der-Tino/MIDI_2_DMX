@@ -1,23 +1,24 @@
-//! Everything that comes in besides the host's MIDI:
+//! Everything that comes in besides the MIDI of the plugin's own track:
 //!
-//! - **Instance mode**: a *main* instance owns the patch and the outputs; a *trigger* instance
-//!   sends nothing itself and only hands its hits (audio trigger, its track's MIDI) to the main
-//!   instance – over OSC on 127.0.0.1, so it also works when the DAW runs plugins in separate
-//!   processes.
-//! - **Audio trigger**: an envelope follower on the plugin's audio input; a hit becomes a note.
-//! - **OSC input**: `/midi2dmx/note`, `/midi2dmx/trigger`, `/<universe>/dmx/<channel>` …
-//! - **MIDI devices** opened directly (midir), besides the DAW's MIDI.
-//! - **DMX input routes**: Art-Net / sACN / OSC universes merged into ours (HTP, input wins,
-//!   pass-through).
+//! - **Instance role**: the *main instance* owns the patch and the outputs; an *audio trigger
+//!   instance* sends nothing itself and only hands its hits to the main instance – OSC on
+//!   127.0.0.1 (the local trigger port), so it also works when the DAW runs plugins in separate
+//!   processes. Every trigger instance says hello once a second; the main one lists them.
+//! - **Audio trigger**: an envelope follower with two thresholds (on / off = hysteresis) and a
+//!   hold-off time. A hit is on/off plus a strength – what it drives is set in the routing.
+//! - **Routing** ([`Router`], main instance): source → target, momentary / one-shot / latch.
+//!   Only what is routed has an effect.
+//! - **OSC input device**, **MIDI devices**, **DMX input routes**, **tempo pulses**.
 //!
-//! Nothing here runs in the audio thread except [`AudioTrigger::process`] and [`Ring::push`],
-//! both without locks or allocation.
+//! In the audio thread only [`AudioTrigger::process`] and [`Ring::push`] run – no locks, no
+//! allocation.
 
+use std::collections::VecDeque;
 use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
-use crate::config::{InProto, InputRoute, DMX_SIZE};
+use crate::config::{HitMode, InProto, InputRoute, Show, Source, Target, Wire, DMX_SIZE};
 use crate::i18n::t;
 use crate::shared::Shared;
 use crate::tf;
@@ -27,60 +28,54 @@ pub fn now_ms() -> u64 {
     START.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64
 }
 
+/// A new hidden ID for a trigger instance (never shown, never typed)
+pub fn new_id() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+    h.write_u128(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0));
+    h.write_usize(&h as *const _ as usize);
+    format!("{:012x}", h.finish() & 0xFFFF_FFFF_FFFF)
+}
+
 // ---------------------------------------------------------------------------
 // instance settings (saved with the DAW project, per instance)
 // ---------------------------------------------------------------------------
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct InstanceCfg {
-    /// false = main instance (patch + outputs), true = trigger instance (sends nothing itself)
+    /// false = main instance (patch + outputs), true = audio trigger instance
     pub trigger: bool,
+    /// hidden ID (made once), keeps the routing when the instance is renamed
+    pub id: String,
     /// shown in the main instance's list, e.g. "Kick"
     pub name: String,
     /// audio trigger on
     pub audio: bool,
-    /// threshold in dBFS
-    pub threshold_db: f32,
+    /// hit on above this (dBFS)
+    pub on_db: f32,
+    /// hit off again below this (dBFS) – the gap is the hysteresis
+    pub off_db: f32,
     /// no new hit within this time (ms)
     pub hold_ms: f32,
-    /// how long the note stays on (ms)
-    pub gate_ms: f32,
-    /// MIDI channel (0-based) and note of a hit
-    pub midi_ch: u8,
-    pub note: u8,
-    /// velocity follows how loud the hit is (else always full)
-    pub dynamic: bool,
 }
 
 impl Default for InstanceCfg {
     fn default() -> Self {
-        Self {
-            trigger: false,
-            name: String::new(),
-            audio: false,
-            threshold_db: -24.0,
-            hold_ms: 80.0,
-            gate_ms: 60.0,
-            midi_ch: 0,
-            note: 36,
-            dynamic: true,
-        }
+        Self { trigger: false, id: String::new(), name: String::new(), audio: true, on_db: -24.0, off_db: -36.0, hold_ms: 80.0 }
     }
 }
 
 impl InstanceCfg {
     pub fn to_text(&self) -> String {
         format!(
-            "mode={}\nname={}\naudio={}\nthreshold={}\nhold={}\ngate={}\nchannel={}\nnote={}\ndynamic={}\n",
+            "mode={}\nid={}\nname={}\naudio={}\non={}\noff={}\nhold={}\n",
             if self.trigger { "trigger" } else { "main" },
+            self.id,
             self.name.replace('\n', " "),
             self.audio as u8,
-            self.threshold_db,
+            self.on_db,
+            self.off_db,
             self.hold_ms,
-            self.gate_ms,
-            self.midi_ch + 1,
-            self.note,
-            self.dynamic as u8
         )
     }
 
@@ -92,16 +87,19 @@ impl InstanceCfg {
             let f = |d: f32| v.parse::<f32>().ok().filter(|x| x.is_finite()).unwrap_or(d);
             match k.trim() {
                 "mode" => c.trigger = v == "trigger",
+                "id" => c.id = v.chars().filter(|c| c.is_ascii_alphanumeric()).take(32).collect(),
                 "name" => c.name = v.to_string(),
                 "audio" => c.audio = v == "1",
-                "threshold" => c.threshold_db = f(c.threshold_db).clamp(-60.0, 0.0),
+                // rc.2 had one threshold
+                "on" | "threshold" => c.on_db = f(c.on_db).clamp(-60.0, 0.0),
+                "off" => c.off_db = f(c.off_db).clamp(-72.0, 0.0),
                 "hold" => c.hold_ms = f(c.hold_ms).clamp(10.0, 2000.0),
-                "gate" => c.gate_ms = f(c.gate_ms).clamp(10.0, 2000.0),
-                "channel" => c.midi_ch = v.parse::<u8>().ok().filter(|x| (1..=16).contains(x)).map_or(0, |x| x - 1),
-                "note" => c.note = v.parse::<u8>().ok().filter(|x| *x < 128).unwrap_or(36),
-                "dynamic" => c.dynamic = v == "1",
                 _ => {}
             }
+        }
+        c.off_db = c.off_db.min(c.on_db);
+        if c.id.is_empty() {
+            c.id = new_id();
         }
         c
     }
@@ -112,29 +110,24 @@ impl InstanceCfg {
 pub struct Live {
     pub trigger: AtomicBool,
     pub audio: AtomicBool,
-    pub threshold_bits: AtomicU32,
+    pub on_bits: AtomicU32,
+    pub off_bits: AtomicU32,
     pub hold_bits: AtomicU32,
-    pub gate_bits: AtomicU32,
-    pub midi_ch: AtomicU8,
-    pub note: AtomicU8,
-    pub dynamic: AtomicBool,
     /// last block's peak in dBFS (for the meter)
     pub level_bits: AtomicU32,
-    /// time of the last hit (ms) and how many so far
+    /// time of the last hit (ms), how many so far, and whether a hit is on right now
     pub hit_ms: AtomicU64,
     pub hits: AtomicU32,
+    pub hit_on: AtomicBool,
 }
 
 impl Live {
     pub fn set(&self, c: &InstanceCfg) {
         self.trigger.store(c.trigger, Relaxed);
         self.audio.store(c.audio, Relaxed);
-        self.threshold_bits.store(c.threshold_db.to_bits(), Relaxed);
+        self.on_bits.store(c.on_db.to_bits(), Relaxed);
+        self.off_bits.store(c.off_db.min(c.on_db).to_bits(), Relaxed);
         self.hold_bits.store(c.hold_ms.to_bits(), Relaxed);
-        self.gate_bits.store(c.gate_ms.to_bits(), Relaxed);
-        self.midi_ch.store(c.midi_ch, Relaxed);
-        self.note.store(c.note, Relaxed);
-        self.dynamic.store(c.dynamic, Relaxed);
     }
 
     pub fn level_db(&self) -> f32 {
@@ -146,28 +139,24 @@ impl Live {
 // audio trigger (audio thread)
 // ---------------------------------------------------------------------------
 
-/// What the audio trigger wants to send in this block
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Hit {
-    On(u8, u8, f32),
-    Off(u8, u8),
+    /// on, with the strength 0–1
+    On(f32),
+    Off,
 }
 
-/// Envelope follower with threshold, re-arm at −6 dB under it and a hold time
+/// Envelope follower: on above the upper threshold (after the hold-off), off below the lower
 pub struct AudioTrigger {
     env: f32,
-    armed: bool,
+    on: bool,
     since_hit: u64,
-    /// samples until the note-off, 0 = no note on
-    gate_left: u64,
-    /// the note that is on (channel, note)
-    on: Option<(u8, u8)>,
     sample_rate: f32,
 }
 
 impl Default for AudioTrigger {
     fn default() -> Self {
-        Self { env: 0.0, armed: true, since_hit: u64::MAX / 2, gate_left: 0, on: None, sample_rate: 48000.0 }
+        Self { env: 0.0, on: false, since_hit: u64::MAX / 2, sample_rate: 48000.0 }
     }
 }
 
@@ -179,76 +168,52 @@ impl AudioTrigger {
     }
 
     /// One block. `frames` yields the peak (max |x| over the channels) of each sample frame.
-    /// `out` gets at most two events (a note-off and a note-on).
+    /// `out` gets at most two events (an off and an on).
     pub fn process(&mut self, live: &Live, frames: impl Iterator<Item = f32>, out: &mut [Option<Hit>; 2]) {
         *out = [None, None];
         let mut n_out = 0;
+        let mut emit = |h: Hit, out: &mut [Option<Hit>; 2]| {
+            if n_out < 2 {
+                out[n_out] = Some(h);
+                n_out += 1;
+            }
+        };
         let sr = self.sample_rate;
-        // 50 ms release: fast enough for drums, smooth enough not to chatter
-        let rel = (-1.0 / (sr * 0.05)).exp();
-        let thr_db = f32::from_bits(live.threshold_bits.load(Relaxed));
-        let thr = 10f32.powf(thr_db / 20.0);
-        let rearm = thr * 0.5;
+        // 30 ms release: fast enough for drums, smooth enough not to chatter
+        let rel = (-1.0 / (sr * 0.03)).exp();
+        let on_db = f32::from_bits(live.on_bits.load(Relaxed));
+        let on_thr = 10f32.powf(on_db / 20.0);
+        let off_thr = 10f32.powf(f32::from_bits(live.off_bits.load(Relaxed)) / 20.0).min(on_thr);
         let hold = (f32::from_bits(live.hold_bits.load(Relaxed)) * sr / 1000.0) as u64;
-        let gate = ((f32::from_bits(live.gate_bits.load(Relaxed)) * sr / 1000.0) as u64).max(1);
         let enabled = live.audio.load(Relaxed);
         let mut peak = 0.0f32;
         for x in frames {
             self.env = if x > self.env { x } else { self.env * rel };
             peak = peak.max(x);
             self.since_hit = self.since_hit.saturating_add(1);
-            if self.gate_left > 0 {
-                self.gate_left -= 1;
-                if self.gate_left == 0 {
-                    if let Some((c, n)) = self.on.take() {
-                        if n_out < 2 {
-                            out[n_out] = Some(Hit::Off(c, n));
-                            n_out += 1;
-                        }
-                    }
-                }
+            if self.on && self.env < off_thr {
+                self.on = false;
+                live.hit_on.store(false, Relaxed);
+                emit(Hit::Off, out);
             }
-            if !self.armed && self.env < rearm {
-                self.armed = true;
-            }
-            if enabled && self.armed && self.env >= thr && self.since_hit >= hold {
-                self.armed = false;
+            if enabled && !self.on && self.env >= on_thr && self.since_hit >= hold {
+                self.on = true;
                 self.since_hit = 0;
-                let ch = live.midi_ch.load(Relaxed) & 0x0F;
-                let note = live.note.load(Relaxed) & 0x7F;
-                // a running note ends first, so the fixture sees the new hit
-                if let Some((c, n)) = self.on.take() {
-                    if n_out < 2 {
-                        out[n_out] = Some(Hit::Off(c, n));
-                        n_out += 1;
-                    }
-                }
-                let vel = if live.dynamic.load(Relaxed) {
-                    // threshold → 30 %, 30 dB above → full
-                    let db = 20.0 * self.env.max(1e-6).log10();
-                    (0.3 + (db - thr_db) / 30.0 * 0.7).clamp(0.05, 1.0)
-                } else {
-                    1.0
-                };
-                if n_out < 2 {
-                    out[n_out] = Some(Hit::On(ch, note, vel));
-                    n_out += 1;
-                }
-                self.on = Some((ch, note));
-                self.gate_left = gate;
+                // upper threshold → 30 %, 30 dB above it → full
+                let db = 20.0 * self.env.max(1e-6).log10();
+                let vel = (0.3 + (db - on_db) / 30.0 * 0.7).clamp(0.05, 1.0);
+                emit(Hit::On(vel), out);
                 live.hit_ms.store(now_ms(), Relaxed);
                 live.hits.fetch_add(1, Relaxed);
+                live.hit_on.store(true, Relaxed);
             }
         }
         let db = if peak > 1e-6 { 20.0 * peak.log10() } else { -96.0 };
         live.level_bits.store(db.to_bits(), Relaxed);
-        if !enabled {
-            if let Some((c, n)) = self.on.take() {
-                self.gate_left = 0;
-                if n_out < 2 {
-                    out[n_out] = Some(Hit::Off(c, n));
-                }
-            }
+        if !enabled && self.on {
+            self.on = false;
+            live.hit_on.store(false, Relaxed);
+            emit(Hit::Off, out);
         }
     }
 }
@@ -275,8 +240,6 @@ impl Default for Ring {
 
 pub const EV_ON: u32 = 1;
 pub const EV_OFF: u32 = 2;
-pub const EV_AT: u32 = 3;
-pub const EV_CC: u32 = 4;
 
 impl Ring {
     pub fn push(&self, kind: u32, ch: u8, note: u8, value: u8) {
@@ -453,79 +416,82 @@ pub fn osc_msg(addr: &str, args: &[OscArg]) -> Vec<u8> {
     m
 }
 
-/// A sender of hits that the main instance has seen recently
+/// A trigger instance as the main instance sees it
 #[derive(Clone, Debug)]
 pub struct SourceSeen {
+    pub id: String,
     pub name: String,
-    pub last_ms: u64,
-    pub count: u32,
+    /// last hello (ms), 0 = never
+    pub hello_ms: u64,
+    pub last_hit_ms: u64,
+    pub hits: u32,
+    pub bypassed: bool,
 }
 
-/// The OSC input of a main instance; lives in the sender thread and is polled every tick
+impl SourceSeen {
+    /// still saying hello?
+    pub fn alive(&self, now: u64) -> bool {
+        self.hello_ms > 0 && now.saturating_sub(self.hello_ms) < 3000
+    }
+}
+
+/// Something the sender thread hands to the router
+#[derive(Clone, Debug)]
+pub enum Event {
+    /// a trigger instance (id) or the own audio (id = "") hit on/off
+    Hit { id: String, on: Option<f32> },
+    /// a note from a MIDI device (its wanted name) or OSC (name = None)
+    Note { device: Option<String>, ch: u8, note: u8, vel: f32 },
+}
+
+/// A UDP socket polled every tick of the sender thread
 #[derive(Default)]
 pub struct OscIn {
     sock: Option<UdpSocket>,
-    bound: Option<(bool, u16)>,
+    bound: Option<(Ipv4Addr, u16)>,
     retry_ms: u64,
     buf: Vec<u8>,
 }
 
 impl OscIn {
-    /// Open/close/re-bind as the settings say. `external` = also from other devices.
-    pub fn reconcile(&mut self, shared: &Shared, want: Option<(bool, u16)>) {
+    /// Open/close/re-bind; returns an error text when the port is taken
+    pub fn reconcile(&mut self, want: Option<(Ipv4Addr, u16)>) -> Option<String> {
         if want == self.bound && (self.sock.is_some() || now_ms() < self.retry_ms) {
-            return;
+            return None;
         }
         if want != self.bound {
             self.sock = None;
             self.bound = want;
         }
-        let Some((external, port)) = want else {
-            set_status(&shared.osc_status, String::new());
-            return;
-        };
-        let ip = if external { Ipv4Addr::UNSPECIFIED } else { Ipv4Addr::LOCALHOST };
+        let (ip, port) = want?;
         match UdpSocket::bind(SocketAddrV4::new(ip, port)) {
             Ok(s) => {
                 let _ = s.set_nonblocking(true);
                 self.sock = Some(s);
-                set_status(
-                    &shared.osc_status,
-                    if external {
-                        tf!("hört auf Port {port} (alle Geräte im Netz)", "listening on port {port} (all devices on the network)")
-                    } else {
-                        tf!("hört auf Port {port} (nur dieser Rechner)", "listening on port {port} (this computer only)")
-                    },
-                );
+                None
             }
             Err(e) => {
                 self.retry_ms = now_ms() + 3000;
-                set_status(
-                    &shared.osc_status,
-                    tf!(
-                        "⚠ Port {port} belegt ({e}) – läuft schon eine Hauptinstanz oder ein anderes OSC-Programm?",
-                        "⚠ port {port} in use ({e}) – is another main instance or OSC program running?"
-                    ),
-                );
+                Some(e.to_string())
             }
         }
     }
 
-    pub fn poll(&mut self, shared: &Shared) {
+    pub fn is_open(&self) -> bool {
+        self.sock.is_some()
+    }
+
+    pub fn poll(&mut self, out: &mut Vec<(String, Vec<OscArg>)>) {
         let Some(sock) = self.sock.as_ref() else { return };
         if self.buf.len() < 65536 {
             self.buf.resize(65536, 0);
         }
-        let mut msgs = Vec::new();
         // at most 512 packets per tick: a flood can't stall the sender
         for _ in 0..512 {
             match sock.recv_from(&mut self.buf) {
-                Ok((n, _)) => parse_osc(&self.buf[..n], &mut msgs),
+                Ok((n, _)) => parse_osc(&self.buf[..n], out),
                 Err(_) => break,
             }
-        }
-        for (addr, args) in msgs {
-            handle_osc(shared, &addr, &args);
         }
     }
 }
@@ -551,58 +517,51 @@ fn arg_vel(a: Option<&OscArg>) -> f32 {
     }
 }
 
-pub fn handle_osc(shared: &Shared, addr: &str, args: &[OscArg]) {
+/// The local trigger port: only hello and hit from trigger instances
+pub fn handle_trigger_bus(shared: &Shared, addr: &str, args: &[OscArg], events: &mut Vec<Event>) {
+    let s = |i: usize| match args.get(i) {
+        Some(OscArg::S(x)) => Some(x.clone()),
+        _ => None,
+    };
+    let (Some(id), Some(name)) = (s(0), s(1)) else { return };
+    let now = now_ms();
+    let Ok(mut l) = shared.sources_seen.lock() else { return };
+    let idx = match l.iter().position(|x| x.id == id) {
+        Some(i) => i,
+        None if l.len() < 64 => {
+            l.push(SourceSeen { id: id.clone(), name: name.clone(), hello_ms: 0, last_hit_ms: 0, hits: 0, bypassed: false });
+            l.len() - 1
+        }
+        None => return,
+    };
+    let e = &mut l[idx];
+    e.name = name;
+    e.hello_ms = now;
+    match addr {
+        // /midi2dmx/hello <id> <name> <bypassed 0|1>
+        "/midi2dmx/hello" => e.bypassed = args.get(2).and_then(OscArg::num).unwrap_or(0.0) > 0.5,
+        // /midi2dmx/hit <id> <name> <on 0|1> <strength 0–1>
+        "/midi2dmx/hit" => {
+            let on = args.get(2).and_then(OscArg::num).unwrap_or(0.0) > 0.5;
+            let v = args.get(3).and_then(OscArg::num).unwrap_or(1.0).clamp(0.0, 1.0);
+            if on {
+                e.last_hit_ms = now;
+                e.hits += 1;
+            }
+            events.push(Event::Hit { id, on: on.then_some(v) });
+        }
+        _ => {}
+    }
+}
+
+/// The OSC input device (from the network): notes, master, blackout, DMX values
+pub fn handle_osc_device(shared: &Shared, addr: &str, args: &[OscArg], events: &mut Vec<Event>) {
     let lower = addr.to_ascii_lowercase();
     match lower.as_str() {
         // /midi2dmx/note <MIDI channel 1–16> <note> [velocity, 0 = off]
         "/midi2dmx/note" => {
             let (Some(ch), Some(n)) = (arg_note(args, 0), arg_note(args, 1)) else { return };
-            let ch = ch.clamp(1, 16) - 1;
-            let v = arg_vel(args.get(2));
-            if v > 0.0 {
-                shared.note_on(ch, n, v)
-            } else {
-                shared.note_off(ch, n)
-            }
-        }
-        // from trigger instances: <name> <kind> <channel 1–16> <note> <value 0–127>
-        "/midi2dmx/trigger" => {
-            let name = match args.first() {
-                Some(OscArg::S(s)) => s.clone(),
-                _ => return,
-            };
-            let kind = args.get(1).and_then(OscArg::num).unwrap_or(0.0) as u32;
-            let (Some(ch), Some(n)) = (arg_note(args, 2), arg_note(args, 3)) else { return };
-            let ch = ch.clamp(1, 16) - 1;
-            let v = args.get(4).and_then(OscArg::num).unwrap_or(127.0).clamp(0.0, 127.0) / 127.0;
-            match kind {
-                EV_ON if v > 0.0 => shared.note_on(ch, n, v),
-                EV_ON | EV_OFF => shared.note_off(ch, n),
-                EV_AT => shared.pressure(ch, n, v),
-                EV_CC => shared.cc(ch, n),
-                _ => {}
-            }
-            if kind == EV_ON {
-                if let Ok(mut l) = shared.sources_seen.lock() {
-                    let now = now_ms();
-                    if let Some(s) = l.iter_mut().find(|s| s.name == name) {
-                        s.last_ms = now;
-                        s.count += 1;
-                    } else if l.len() < 64 {
-                        l.push(SourceSeen { name, last_ms: now, count: 1 });
-                    }
-                }
-            }
-        }
-        // a trigger instance says hello (also without hits)
-        "/midi2dmx/hello" => {
-            if let Some(OscArg::S(name)) = args.first() {
-                if let Ok(mut l) = shared.sources_seen.lock() {
-                    if !l.iter().any(|s| &s.name == name) && l.len() < 64 {
-                        l.push(SourceSeen { name: name.clone(), last_ms: 0, count: 0 });
-                    }
-                }
-            }
+            events.push(Event::Note { device: None, ch: ch.clamp(1, 16) - 1, note: n, vel: arg_vel(args.get(2)) });
         }
         "/midi2dmx/master" => {
             if let Some(v) = args.first().and_then(OscArg::num) {
@@ -615,7 +574,7 @@ pub fn handle_osc(shared: &Shared, addr: &str, args: &[OscArg]) {
             }
         }
         _ => {
-            // /<universe>/dmx/<channel> <0–1>  (QLC+ counts both from 0)
+            // /<universe>/dmx/<channel> <0–1>  (QLC+ counts both from 0) – needs a DMX input route
             let mut it = lower.trim_start_matches('/').split('/');
             let (Some(u), Some("dmx"), Some(c), None) = (it.next(), it.next(), it.next(), it.next()) else { return };
             let (Ok(u), Ok(c)) = (u.parse::<u16>(), c.parse::<usize>()) else { return };
@@ -632,7 +591,7 @@ pub fn handle_osc(shared: &Shared, addr: &str, args: &[OscArg]) {
     }
 }
 
-/// A trigger instance: hand the events of the ring to the main instance on this computer
+/// An audio trigger instance: say hello once a second, hand the hits of the ring over
 #[derive(Default)]
 pub struct OscOut {
     sock: Option<UdpSocket>,
@@ -640,7 +599,7 @@ pub struct OscOut {
 }
 
 impl OscOut {
-    pub fn drain(&mut self, shared: &Shared, port: u16, name: &str) {
+    pub fn drain(&mut self, shared: &Shared, port: u16) {
         if self.sock.is_none() {
             self.sock = UdpSocket::bind(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0)).ok();
         }
@@ -648,20 +607,226 @@ impl OscOut {
             while shared.ring.pop().is_some() {}
             return;
         };
+        let c = shared.instance();
         let dest = SocketAddrV4::new(Ipv4Addr::LOCALHOST, port);
-        let name = if name.trim().is_empty() { t("Trigger", "Trigger").to_string() } else { name.trim().to_string() };
+        let name = if c.name.trim().is_empty() { "Trigger".to_string() } else { c.name.trim().to_string() };
         let now = now_ms();
         if now >= self.hello_ms {
-            self.hello_ms = now + 2000;
-            let _ = sock.send_to(&osc_msg("/midi2dmx/hello", &[OscArg::S(name.clone())]), dest);
+            self.hello_ms = now + 1000;
+            let by = shared.bypassed.load(Relaxed) as i32;
+            let _ = sock.send_to(&osc_msg("/midi2dmx/hello", &[OscArg::S(c.id.clone()), OscArg::S(name.clone()), OscArg::I(by)]), dest);
         }
-        while let Some((kind, ch, note, v)) = shared.ring.pop() {
+        while let Some((kind, _, _, v)) = shared.ring.pop() {
+            let on = (kind == EV_ON) as i32;
             let m = osc_msg(
-                "/midi2dmx/trigger",
-                &[OscArg::S(name.clone()), OscArg::I(kind as i32), OscArg::I(ch as i32 + 1), OscArg::I(note as i32), OscArg::I(v as i32)],
+                "/midi2dmx/hit",
+                &[OscArg::S(c.id.clone()), OscArg::S(name.clone()), OscArg::I(on), OscArg::F(v as f32 / 127.0)],
             );
             let _ = sock.send_to(&m, dest);
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// routing (main instance, sender thread)
+// ---------------------------------------------------------------------------
+
+/// The routing, resolved against the patch: each wire with the notes its target reaches
+#[derive(Default)]
+pub struct Router {
+    wires: Vec<(Wire, Vec<(u8, u8)>)>,
+    /// wire is on (for latch / momentary bookkeeping)
+    on: Vec<bool>,
+    /// one-shot / tempo: switch off at this time (ms), 0 = nothing pending
+    off_at: Vec<u64>,
+    /// tempo: index of the last pulse
+    pulse: Vec<i64>,
+    /// fixed tempo: own beat clock
+    beats: f64,
+    last_ms: u64,
+    external: bool,
+}
+
+/// The notes of a target in this patch (group / device: the brightness channels)
+pub fn target_notes(show: &Show, dst: &Target) -> Vec<(u8, u8)> {
+    let mut v = Vec::new();
+    let mut add_fixture = |f: &crate::config::PatchedFixture, v: &mut Vec<(u8, u8)>| {
+        for c in 0..f.channels.len() {
+            if f.master_affects(c) {
+                if let Some(n) = show.midi_for(f.universe, f.slot(c)) {
+                    if !v.contains(&n) {
+                        v.push(n);
+                    }
+                }
+            }
+        }
+    };
+    match dst {
+        Target::Group(g) => {
+            for f in show.fixtures.iter().filter(|f| &f.group == g) {
+                add_fixture(f, &mut v);
+            }
+        }
+        Target::Device(d) => {
+            for f in show.fixtures.iter().filter(|f| &f.name == d) {
+                add_fixture(f, &mut v);
+            }
+        }
+        Target::Note(c, n) => v.push((*c, *n)),
+        Target::Midi => {}
+    }
+    v
+}
+
+impl Router {
+    pub fn load(&mut self, show: &Show, shared: &Shared) {
+        // whatever was on goes off first
+        self.all_off(shared);
+        self.external = show.inputs.external;
+        self.wires = show.inputs.wires.iter().map(|w| (w.clone(), target_notes(show, &w.dst))).collect();
+        let n = self.wires.len();
+        self.on = vec![false; n];
+        self.off_at = vec![0; n];
+        self.pulse = vec![i64::MIN; n];
+    }
+
+    fn all_off(&mut self, shared: &Shared) {
+        for i in 0..self.wires.len() {
+            if self.on[i] {
+                self.fire(shared, i, None);
+            }
+        }
+    }
+
+    fn fire(&mut self, shared: &Shared, i: usize, on: Option<f32>) {
+        let (w, notes) = &self.wires[i];
+        match on {
+            Some(v) => {
+                let v = w.level.map_or(v, |p| p as f32 / 100.0).clamp(0.0, 1.0);
+                for &(c, n) in notes {
+                    shared.note_on(c, n, v.max(1.0 / 127.0));
+                }
+                self.on[i] = true;
+            }
+            None => {
+                for &(c, n) in notes {
+                    shared.note_off(c, n);
+                }
+                self.on[i] = false;
+                self.off_at[i] = 0;
+            }
+        }
+    }
+
+    /// A source switched on (strength) or off
+    fn trigger(&mut self, shared: &Shared, i: usize, on: Option<f32>, now: u64) {
+        match (self.wires[i].0.mode, on) {
+            (HitMode::Momentary, x) => self.fire(shared, i, x),
+            (HitMode::OneShot(ms), Some(v)) => {
+                self.fire(shared, i, Some(v));
+                self.off_at[i] = now + ms as u64;
+            }
+            (HitMode::OneShot(_), None) => {}
+            (HitMode::Latch, Some(v)) => {
+                if self.on[i] {
+                    self.fire(shared, i, None)
+                } else {
+                    self.fire(shared, i, Some(v))
+                }
+            }
+            (HitMode::Latch, None) => {}
+        }
+    }
+
+    pub fn event(&mut self, shared: &Shared, ev: &Event) {
+        if !self.external {
+            return; // "Allow external input" is off: nothing from outside acts
+        }
+        let now = now_ms();
+        for i in 0..self.wires.len() {
+            let w = &self.wires[i].0;
+            match (ev, &w.src) {
+                (Event::Hit { id, on }, Source::Trigger { id: wid, .. }) if !id.is_empty() && id == wid => self.trigger(shared, i, *on, now),
+                (Event::Hit { id, on }, Source::OwnAudio) if id.is_empty() => self.trigger(shared, i, *on, now),
+                (Event::Note { device, ch, note, vel }, src) => {
+                    let filter = match (device, src) {
+                        (Some(d), Source::MidiDevice { name, note: f }) if d == name => Some(*f),
+                        (None, Source::Osc { note: f }) => Some(*f),
+                        _ => None,
+                    };
+                    let Some(filter) = filter else { continue };
+                    if filter.is_some_and(|(c, n)| c != *ch || n != *note) {
+                        continue;
+                    }
+                    if w.dst == Target::Midi {
+                        // like the DAW's MIDI: through the channel mapping
+                        if *vel > 0.0 {
+                            shared.note_on(*ch, *note, *vel)
+                        } else {
+                            shared.note_off(*ch, *note)
+                        }
+                    } else {
+                        self.trigger(shared, i, (*vel > 0.0).then_some(*vel), now);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Every tick: one-shots that end, tempo pulses
+    pub fn tick(&mut self, shared: &Shared, fixed_bpm: Option<f32>) {
+        let now = now_ms();
+        let dt = now.saturating_sub(self.last_ms) as f64 / 1000.0;
+        self.last_ms = now;
+        for i in 0..self.wires.len() {
+            if self.off_at[i] > 0 && now >= self.off_at[i] {
+                self.fire(shared, i, None);
+            }
+        }
+        // tempo: the DAW's beat position while it plays, or our own clock at a fixed tempo
+        let (beats, run) = match fixed_bpm {
+            Some(b) => {
+                self.beats += dt.min(0.5) * b as f64 / 60.0;
+                (self.beats, true)
+            }
+            None => (f64::from_bits(shared.beat_bits.load(Relaxed)), shared.transport_playing.load(Relaxed)),
+        };
+        let bpm = bpm(shared, fixed_bpm).unwrap_or(120.0) as f64;
+        let num = (shared.time_sig.load(Relaxed) >> 8).clamp(1, 32) as f64;
+        for i in 0..self.wires.len() {
+            let Source::Tempo(f) = self.wires[i].0.src else { continue };
+            if !run {
+                if self.on[i] {
+                    self.fire(shared, i, None);
+                }
+                self.pulse[i] = i64::MIN;
+                continue;
+            }
+            let per_beat = if f <= 0.0 { 1.0 / num } else { f as f64 };
+            let idx = (beats * per_beat).floor() as i64;
+            if idx != self.pulse[i] {
+                let first = self.pulse[i] == i64::MIN;
+                self.pulse[i] = idx;
+                if first {
+                    continue; // start on the next full pulse, not in the middle of one
+                }
+                // momentary: half the pulse long; one-shot / latch: as set
+                let half_ms = (60_000.0 / bpm / per_beat / 2.0).max(10.0) as u64;
+                match self.wires[i].0.mode {
+                    HitMode::Momentary => {
+                        self.fire(shared, i, Some(1.0));
+                        self.off_at[i] = now + half_ms;
+                    }
+                    _ => self.trigger(shared, i, Some(1.0), now),
+                }
+            }
+        }
+    }
+
+    /// Notes per wire, for the window (patch badges)
+    pub fn is_empty(&self) -> bool {
+        self.wires.is_empty()
     }
 }
 
@@ -674,6 +839,9 @@ pub fn midi_device_names() -> Result<Vec<String>, String> {
     let mi = midir::MidiInput::new("MIDI2DMX scan").map_err(|e| e.to_string())?;
     Ok(mi.ports().iter().filter_map(|p| mi.port_name(p).ok()).collect())
 }
+
+/// Notes from MIDI devices, from midir's thread to the sender thread
+pub type DevQueue = Mutex<VecDeque<(String, u8, u8, f32)>>;
 
 /// Open MIDI devices of a main instance; lives in the sender thread
 #[derive(Default)]
@@ -711,7 +879,8 @@ impl MidiDevs {
                     .ok_or_else(|| t("nicht angeschlossen", "not connected").to_string())?
                     .clone();
                 let sh = shared.clone();
-                mi.connect(&port, "MIDI2DMX in", move |_, msg, _| midi_bytes(&sh, msg), ())
+                let name = w.clone();
+                mi.connect(&port, "MIDI2DMX in", move |_, msg, _| midi_bytes(&sh, &name, msg), ())
                     .map_err(|e| tf!("lässt sich nicht öffnen – hat die DAW es schon offen? ({e})", "can't be opened – does the DAW have it open already? ({e})"))
             })();
             match res {
@@ -738,18 +907,21 @@ impl MidiDevs {
     }
 }
 
-/// Raw MIDI bytes from a device → the same paths as the DAW's MIDI
-fn midi_bytes(shared: &Shared, msg: &[u8]) {
+/// Raw MIDI bytes from a device → queue for the router (only routed notes act)
+fn midi_bytes(shared: &Shared, device: &str, msg: &[u8]) {
     let Some(&st) = msg.first() else { return };
     let ch = st & 0x0F;
     let d1 = msg.get(1).copied().unwrap_or(0) & 0x7F;
     let d2 = msg.get(2).copied().unwrap_or(0) & 0x7F;
-    match st & 0xF0 {
-        0x90 if d2 > 0 => shared.note_on(ch, d1, d2 as f32 / 127.0),
-        0x90 | 0x80 => shared.note_off(ch, d1),
-        0xA0 => shared.pressure(ch, d1, d2 as f32 / 127.0),
-        0xB0 => shared.cc(ch, d1),
-        _ => {}
+    let vel = match st & 0xF0 {
+        0x90 => d2 as f32 / 127.0,
+        0x80 => 0.0,
+        _ => return,
+    };
+    if let Ok(mut q) = shared.dev_queue.lock() {
+        if q.len() < 1024 {
+            q.push_back((device.to_string(), ch, d1, vel));
+        }
     }
 }
 
@@ -766,25 +938,33 @@ pub fn bpm(shared: &Shared, fixed: Option<f32>) -> Option<f32> {
     (b > 1.0).then_some(b)
 }
 
+/// Status line of the local trigger port / OSC device for the window
+pub fn set_osc_status(shared: &Shared, trigger: String, device: String) {
+    set_status(&shared.osc_status, trigger);
+    set_status(&shared.osc_dev_status, device);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn osc_roundtrip() {
-        let m = osc_msg("/midi2dmx/trigger", &[OscArg::S("Kick".into()), OscArg::I(1), OscArg::I(10), OscArg::I(36), OscArg::I(100)]);
+        let m = osc_msg("/midi2dmx/hit", &[OscArg::S("a1".into()), OscArg::S("Kick".into()), OscArg::I(1), OscArg::F(0.5)]);
         let mut v = Vec::new();
         parse_osc(&m, &mut v);
         assert_eq!(v.len(), 1);
-        assert_eq!(v[0].0, "/midi2dmx/trigger");
-        assert_eq!(v[0].1[0], OscArg::S("Kick".into()));
-        assert_eq!(v[0].1[4], OscArg::I(100));
+        assert_eq!(v[0].0, "/midi2dmx/hit");
+        assert_eq!(v[0].1[1], OscArg::S("Kick".into()));
+        assert_eq!(v[0].1[3], OscArg::F(0.5));
     }
 
     #[test]
     fn instance_cfg_roundtrip() {
-        let c = InstanceCfg { trigger: true, name: "Snare".into(), audio: true, threshold_db: -18.0, note: 38, midi_ch: 9, ..Default::default() };
+        let c = InstanceCfg { trigger: true, id: "abc123".into(), name: "Snare".into(), audio: true, on_db: -18.0, off_db: -30.0, hold_ms: 60.0 };
         assert_eq!(InstanceCfg::parse(&c.to_text()), c);
+        // an empty config gets an ID
+        assert!(!InstanceCfg::parse("").id.is_empty());
     }
 
     #[test]
@@ -798,17 +978,38 @@ mod tests {
     }
 
     #[test]
-    fn audio_trigger_fires_once_per_hit() {
+    fn audio_trigger_hysteresis() {
         let live = Live::default();
-        live.set(&InstanceCfg { audio: true, threshold_db: -20.0, hold_ms: 50.0, gate_ms: 10.0, ..Default::default() });
+        live.set(&InstanceCfg { audio: true, on_db: -20.0, off_db: -40.0, hold_ms: 10.0, ..Default::default() });
         let mut a = AudioTrigger::default();
         a.set_sample_rate(1000.0);
         let mut out = [None, None];
-        // silence, then a loud burst
         a.process(&live, std::iter::repeat(0.0).take(100), &mut out);
         assert!(out.iter().all(Option::is_none));
+        // loud: on
         a.process(&live, std::iter::repeat(0.8).take(20), &mut out);
-        assert!(matches!(out[0], Some(Hit::On(0, 36, _))));
+        assert!(matches!(out[0], Some(Hit::On(_))));
+        // between the thresholds (-30 dB): stays on, no new event
+        a.process(&live, std::iter::repeat(0.03).take(200), &mut out);
+        assert!(out.iter().all(Option::is_none));
+        // silence: off
+        a.process(&live, std::iter::repeat(0.0).take(500), &mut out);
+        assert_eq!(out[0], Some(Hit::Off));
         assert_eq!(live.hits.load(Relaxed), 1);
+    }
+
+    #[test]
+    fn wire_text_roundtrip() {
+        for txt in [
+            "trigger:ab12cd:Kick -> gruppe:Stage Front | momentary | dynamisch",
+            "audio -> gerät:PAR 1 | oneshot:120 | 80%",
+            "tempo:2 -> note:1:40 | latch | 100%",
+            "takt -> gruppe:Blinder | momentary | dynamisch",
+            "midi:nanoPAD#10:36 -> midi | momentary | dynamisch",
+            "osc -> midi | momentary | dynamisch",
+        ] {
+            let w = Wire::parse(txt).unwrap();
+            assert_eq!(Wire::parse(&w.to_text()).unwrap(), w, "{txt}");
+        }
     }
 }

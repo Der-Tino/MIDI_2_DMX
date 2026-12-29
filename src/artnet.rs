@@ -14,6 +14,7 @@ use std::time::{Duration, Instant};
 
 use crate::config::{self, DMX_SIZE};
 use crate::shared::{Shared, MAX_BUFS};
+use crate::tf;
 use crate::BridgeParams;
 
 const MIN_INTERVAL: Duration = Duration::from_micros(22_700);
@@ -139,8 +140,13 @@ fn run(shared: Arc<Shared>, params: Arc<BridgeParams>, stop: Arc<AtomicBool>) {
     let mut was_bypassed = false;
     let mut black_until: Option<Instant> = None;
     // inputs (main instance) and the hand-over to the main instance (trigger instance)
-    let mut osc_in = crate::inputs::OscIn::default();
+    let mut trig_in = crate::inputs::OscIn::default();
+    let mut osc_dev = crate::inputs::OscIn::default();
     let mut osc_out = crate::inputs::OscOut::default();
+    let mut router = crate::inputs::Router::default();
+    let mut status_at = Instant::now() - Duration::from_secs(2);
+    let mut osc_msgs: Vec<(String, Vec<crate::inputs::OscArg>)> = Vec::new();
+    let mut events: Vec<crate::inputs::Event> = Vec::new();
     let mut midi_devs = crate::inputs::MidiDevs::default();
     let mut inputs = config::Inputs::default();
     let mut net_routes = false;
@@ -188,7 +194,8 @@ fn run(shared: Arc<Shared>, params: Arc<BridgeParams>, stop: Arc<AtomicBool>) {
                 osc_last = vec![None; MAX_BUFS];
                 shared.apply_show(&show);
                 inputs = show.inputs.clone();
-                net_routes = inputs.routes.iter().any(|r| r.proto != config::InProto::Osc);
+                net_routes = inputs.external && inputs.routes.iter().any(|r| r.proto != config::InProto::Osc);
+                router.load(&show, &shared);
                 sacn_per_channel = show.sacn_per_channel;
                 sacn_prio = show.sacn_priority;
                 // the same CID for data and priority packets: receivers pair them per source
@@ -233,14 +240,62 @@ fn run(shared: Arc<Shared>, params: Arc<BridgeParams>, stop: Arc<AtomicBool>) {
         let trigger_mode = shared.inst.trigger.load(Relaxed);
         if trigger_mode {
             // a trigger instance sends no DMX: its hits go to the main instance on this computer
-            osc_in.reconcile(&shared, None);
+            trig_in.reconcile(None);
+            osc_dev.reconcile(None);
             midi_devs.close_all(&shared);
-            osc_out.drain(&shared, inputs.osc_port, &shared.instance().name);
+            osc_out.drain(&shared, inputs.trigger_port);
         } else {
-            osc_in.reconcile(&shared, Some((inputs.osc_external, inputs.osc_port)));
-            osc_in.poll(&shared);
-            midi_devs.reconcile(&shared, &inputs.midi_devices);
-            while shared.ring.pop().is_some() {}
+            use std::net::Ipv4Addr;
+            // local trigger port: always open on 127.0.0.1 (nothing from the network)
+            let te = trig_in.reconcile(Some((Ipv4Addr::LOCALHOST, inputs.trigger_port)));
+            let want_dev = inputs.osc.filter(|_| inputs.external).map(|p| (Ipv4Addr::UNSPECIFIED, p));
+            let de = osc_dev.reconcile(want_dev);
+            if te.is_some() || de.is_some() || now.duration_since(status_at) >= Duration::from_secs(1) {
+                status_at = now;
+                let tp = inputs.trigger_port;
+                let tstat = match (te, trig_in.is_open()) {
+                    (Some(e), _) => tf!("⚠ Port {tp} belegt ({e}) – läuft schon eine Main Instance?", "⚠ port {tp} in use ({e}) – is another main instance running?"),
+                    (None, true) => tf!("bereit auf Port {tp}", "ready on port {tp}"),
+                    (None, false) => String::new(),
+                };
+                let dstat = match (de, want_dev, osc_dev.is_open()) {
+                    (Some(e), Some((_, p)), _) => tf!("⚠ Port {p} belegt ({e})", "⚠ port {p} in use ({e})"),
+                    (None, Some((_, p)), true) => tf!("hört auf Port {p}", "listening on port {p}"),
+                    _ => String::new(),
+                };
+                crate::inputs::set_osc_status(&shared, tstat, dstat);
+            }
+            osc_msgs.clear();
+            events.clear();
+            trig_in.poll(&mut osc_msgs);
+            for (a, args) in &osc_msgs {
+                crate::inputs::handle_trigger_bus(&shared, a, args, &mut events);
+            }
+            osc_msgs.clear();
+            osc_dev.poll(&mut osc_msgs);
+            for (a, args) in &osc_msgs {
+                crate::inputs::handle_osc_device(&shared, a, args, &mut events);
+            }
+            // own audio trigger
+            while let Some((kind, _, _, v)) = shared.ring.pop() {
+                let on = (kind == crate::inputs::EV_ON).then_some(v as f32 / 127.0);
+                events.push(crate::inputs::Event::Hit { id: String::new(), on });
+            }
+            // MIDI devices
+            if let Ok(mut q) = shared.dev_queue.lock() {
+                for (d, ch, note, vel) in q.drain(..) {
+                    events.push(crate::inputs::Event::Note { device: Some(d), ch, note, vel });
+                }
+            }
+            for ev in &events {
+                router.event(&shared, ev);
+            }
+            router.tick(&shared, inputs.fixed_bpm);
+            if inputs.external {
+                midi_devs.reconcile(&shared, &inputs.midi_devices);
+            } else {
+                midi_devs.close_all(&shared);
+            }
             // Art-Net/sACN input routes read through the monitor's listener: keep it running
             if net_routes && now.duration_since(mon_keep).as_secs_f32() >= 1.0 {
                 mon_keep = now;

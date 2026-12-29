@@ -760,27 +760,194 @@ pub struct Settings {
     pub group_channel: Option<u8>,
 }
 
-/// Default UDP port of the OSC input – also where trigger instances deliver their hits
-pub const OSC_IN_PORT: u16 = 7770;
+/// Port of the local trigger bus: audio trigger instances hand their hits to the main instance
+/// (OSC, only on 127.0.0.1)
+pub const TRIGGER_PORT: u16 = 7770;
+/// Default port of the OSC input device (from other devices on the network)
+pub const OSC_DEVICE_PORT: u16 = 8000;
 
-/// Everything that comes in besides the host's MIDI
+/// Everything that comes in besides the MIDI of the plugin's own track
 #[derive(Clone, Debug, PartialEq)]
 pub struct Inputs {
-    /// OSC from other devices/apps (TouchOSC, QLC+, consoles). Off: only this computer
-    /// (trigger instances) may send to the port.
-    pub osc_external: bool,
-    pub osc_port: u16,
-    /// MIDI devices opened directly (name or part of the name), besides the DAW's MIDI
+    /// "Allow external input": audio trigger, trigger instances, MIDI devices, OSC, DMX in.
+    /// Off: none of it is taken in (the settings stay)
+    pub external: bool,
+    /// local trigger port (OSC, 127.0.0.1 only)
+    pub trigger_port: u16,
+    /// OSC input device: its port, None = no OSC from the network
+    pub osc: Option<u16>,
+    /// MIDI devices opened directly (name or part of the name)
     pub midi_devices: Vec<String>,
     /// DMX from the network merged into our universes
     pub routes: Vec<InputRoute>,
-    /// tempo for strobes on tempo: None = from the DAW, else fixed BPM
+    /// tempo: None = from the DAW, else fixed BPM
     pub fixed_bpm: Option<f32>,
+    /// routing: what triggers what
+    pub wires: Vec<Wire>,
 }
 
 impl Default for Inputs {
     fn default() -> Self {
-        Self { osc_external: false, osc_port: OSC_IN_PORT, midi_devices: Vec::new(), routes: Vec::new(), fixed_bpm: None }
+        Self {
+            external: false,
+            trigger_port: TRIGGER_PORT,
+            osc: None,
+            midi_devices: Vec::new(),
+            routes: Vec::new(),
+            fixed_bpm: None,
+            wires: Vec::new(),
+        }
+    }
+}
+
+/// Where a hit comes from
+#[derive(Clone, Debug, PartialEq)]
+pub enum Source {
+    /// an audio trigger instance: its hidden ID (keeps the link when renamed) and its name
+    Trigger { id: String, name: String },
+    /// the audio of the main instance's own track
+    OwnAudio,
+    /// tempo pulses per beat (0.25 … 8); 0 = once per bar
+    Tempo(f32),
+    /// a MIDI device, optionally only one note (MIDI channel 0-based, note)
+    MidiDevice { name: String, note: Option<(u8, u8)> },
+    /// OSC /midi2dmx/note, optionally only one note
+    Osc { note: Option<(u8, u8)> },
+}
+
+/// What a hit drives
+#[derive(Clone, Debug, PartialEq)]
+pub enum Target {
+    /// the brightness of every device in a group
+    Group(String),
+    /// the brightness of one device (its name in the patch)
+    Device(String),
+    /// one MIDI note (channel 0-based, note) – reaches exactly one channel
+    Note(u8, u8),
+    /// MIDI devices / OSC only: the notes go in like the DAW's MIDI (MIDI channel mapping)
+    Midi,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum HitMode {
+    /// on as long as the source is on (a long note keeps going)
+    Momentary,
+    /// on for a fixed time (ms), whatever the source does
+    OneShot(u16),
+    /// each hit switches on / off
+    Latch,
+}
+
+impl HitMode {
+    pub fn label(self) -> String {
+        match self {
+            HitMode::Momentary => "Momentary".into(),
+            HitMode::OneShot(ms) => format!("One-Shot {ms} ms"),
+            HitMode::Latch => "Latch".into(),
+        }
+    }
+}
+
+/// One row of the routing: source → target, how, how strong
+#[derive(Clone, Debug, PartialEq)]
+pub struct Wire {
+    pub src: Source,
+    pub dst: Target,
+    pub mode: HitMode,
+    /// None = strength of the hit (velocity), Some(%) = always this
+    pub level: Option<u8>,
+}
+
+impl Wire {
+    pub fn to_text(&self) -> String {
+        let note = |n: Option<(u8, u8)>| n.map_or(String::new(), |(c, n)| format!("#{}:{}", c + 1, n));
+        let src = match &self.src {
+            Source::Trigger { id, name } => format!("trigger:{id}:{name}"),
+            Source::OwnAudio => "audio".into(),
+            Source::Tempo(f) if *f <= 0.0 => "takt".into(),
+            Source::Tempo(f) => format!("tempo:{}", fmt_num(*f)),
+            Source::MidiDevice { name, note: n } => format!("midi:{name}{}", note(*n)),
+            Source::Osc { note: n } => format!("osc{}", note(*n)),
+        };
+        let dst = match &self.dst {
+            Target::Group(g) => format!("gruppe:{g}"),
+            Target::Device(d) => format!("gerät:{d}"),
+            Target::Note(c, n) => format!("note:{}:{n}", c + 1),
+            Target::Midi => "midi".into(),
+        };
+        let mode = match self.mode {
+            HitMode::Momentary => "momentary".to_string(),
+            HitMode::OneShot(ms) => format!("oneshot:{ms}"),
+            HitMode::Latch => "latch".into(),
+        };
+        let level = self.level.map_or("dynamisch".to_string(), |p| format!("{p}%"));
+        format!("{src} -> {dst} | {mode} | {level}")
+    }
+
+    pub fn parse(v: &str) -> Result<Wire, String> {
+        let bad = |what: &str| tf!("Routing: {what} nicht verstanden", "routing: {what} not understood");
+        let mut parts = v.split('|').map(str::trim);
+        let head = parts.next().unwrap_or("");
+        let (src, dst) = head.split_once("->").ok_or_else(|| bad("'Quelle -> Ziel'"))?;
+        let (src, dst) = (src.trim(), dst.trim());
+        let note = |s: &str| -> Result<(String, Option<(u8, u8)>), String> {
+            match s.rsplit_once('#') {
+                Some((a, b)) => {
+                    let (c, n) = b.split_once(':').ok_or_else(|| bad(b))?;
+                    let c: u8 = c.trim().parse().ok().filter(|x| (1..=16).contains(x)).ok_or_else(|| bad(b))?;
+                    let n: u8 = n.trim().parse().ok().filter(|x| *x < 128).ok_or_else(|| bad(b))?;
+                    Ok((a.to_string(), Some((c - 1, n))))
+                }
+                None => Ok((s.to_string(), None)),
+            }
+        };
+        let lsrc = src.to_lowercase();
+        let src = if let Some(r) = src.strip_prefix("trigger:") {
+            let (id, name) = r.split_once(':').unwrap_or((r, ""));
+            Source::Trigger { id: id.trim().to_string(), name: name.trim().to_string() }
+        } else if lsrc == "audio" {
+            Source::OwnAudio
+        } else if lsrc == "takt" || lsrc == "bar" {
+            Source::Tempo(0.0)
+        } else if let Some(r) = lsrc.strip_prefix("tempo:") {
+            Source::Tempo(r.replace(',', ".").parse::<f32>().ok().filter(|x| *x > 0.0 && *x <= 16.0).ok_or_else(|| bad(src))?)
+        } else if let Some(r) = src.strip_prefix("midi:") {
+            let (name, n) = note(r)?;
+            Source::MidiDevice { name: name.trim().to_string(), note: n }
+        } else if lsrc.starts_with("osc") {
+            let (_, n) = note(src)?;
+            Source::Osc { note: n }
+        } else {
+            return Err(bad(src));
+        };
+        let dst = if let Some(g) = dst.strip_prefix("gruppe:").or_else(|| dst.strip_prefix("group:")) {
+            Target::Group(g.trim().to_string())
+        } else if let Some(d) = dst.strip_prefix("gerät:").or_else(|| dst.strip_prefix("device:")) {
+            Target::Device(d.trim().to_string())
+        } else if let Some(r) = dst.strip_prefix("note:") {
+            let (c, n) = r.split_once(':').ok_or_else(|| bad(dst))?;
+            let c: u8 = c.trim().parse().ok().filter(|x| (1..=16).contains(x)).ok_or_else(|| bad(dst))?;
+            let n: u8 = n.trim().parse().ok().filter(|x| *x < 128).ok_or_else(|| bad(dst))?;
+            Target::Note(c - 1, n)
+        } else if dst.eq_ignore_ascii_case("midi") {
+            Target::Midi
+        } else {
+            return Err(bad(dst));
+        };
+        let mode = match parts.next().map(str::to_lowercase).as_deref() {
+            None | Some("") | Some("momentary") => HitMode::Momentary,
+            Some("latch") => HitMode::Latch,
+            Some(m) if m.starts_with("oneshot") => {
+                let ms = m.split_once(':').and_then(|(_, x)| x.trim().parse::<u16>().ok()).unwrap_or(100).clamp(10, 10000);
+                HitMode::OneShot(ms)
+            }
+            Some(m) => return Err(bad(m)),
+        };
+        let level = match parts.next().map(|x| x.trim().trim_end_matches('%').to_lowercase()).as_deref() {
+            None | Some("") | Some("dynamisch") | Some("dynamic") => None,
+            Some(p) => Some(p.parse::<u8>().ok().filter(|x| *x <= 100).ok_or_else(|| bad(p))?),
+        };
+        Ok(Wire { src, dst, mode, level })
     }
 }
 
@@ -1921,13 +2088,25 @@ fn parse_config(show: &mut Show, text: &str) {
                 Some(b) => show.aftertouch_input = b,
                 None => show.msg(Level::Error, tf!("config.txt Zeile {ln}: 'an' oder 'aus' erwartet", "config.txt line {ln}: expected 'on' or 'off'")),
             },
-            "osc_eingang" | "osc_input" => match parse_bool(v) {
-                Some(b) => show.inputs.osc_external = b,
+            "extern" | "external" => match parse_bool(v) {
+                Some(b) => show.inputs.external = b,
                 None => show.msg(Level::Error, tf!("config.txt Zeile {ln}: 'an' oder 'aus' erwartet", "config.txt line {ln}: expected 'on' or 'off'")),
             },
-            "osc_port" => match v.parse::<u16>() {
-                Ok(p) if p >= 1024 => show.inputs.osc_port = p,
-                _ => show.msg(Level::Error, tf!("config.txt Zeile {ln}: osc_port 1024–65535", "config.txt line {ln}: osc_port 1024–65535")),
+            // OSC input device: off or its port ("an" from rc.2 = the default port)
+            "osc_eingang" | "osc_input" => match (parse_bool(v), v.parse::<u16>()) {
+                (_, Ok(p)) if p >= 1024 => show.inputs.osc = Some(p),
+                (Some(true), _) => show.inputs.osc = Some(OSC_DEVICE_PORT),
+                (Some(false), _) => show.inputs.osc = None,
+                _ => show.msg(Level::Error, tf!("config.txt Zeile {ln}: 'aus' oder ein Port erwartet", "config.txt line {ln}: expected 'off' or a port")),
+            },
+            // rc.2 used one port for both: it was the trigger bus
+            "trigger_port" | "osc_port" => match v.parse::<u16>() {
+                Ok(p) if p >= 1024 => show.inputs.trigger_port = p,
+                _ => show.msg(Level::Error, tf!("config.txt Zeile {ln}: Port 1024–65535", "config.txt line {ln}: port 1024–65535")),
+            },
+            "route" | "routing" => match Wire::parse(v) {
+                Ok(w) => show.inputs.wires.push(w),
+                Err(e) => show.msg(Level::Error, tf!("config.txt Zeile {ln}: {e}", "config.txt line {ln}: {e}")),
             },
             "midi_gerät" | "midi_geraet" | "midi_device" => {
                 if !v.is_empty() && !show.inputs.midi_devices.iter().any(|d| d == v) {
@@ -2871,14 +3050,24 @@ pub fn write_config(dir: &Path, s: &Settings) -> Result<(), String> {
     ));
     out.push_str(&format!("sacn_nur_gepatcht = {}\n", if s.sacn_per_channel { t("an", "on") } else { t("aus", "off") }));
     out.push_str(t(
-        "\n# Eingänge. OSC von anderen Geräten (aus = nur dieser Rechner, z. B. Trigger-Instanzen)\n",
-        "\n# Inputs. OSC from other devices (off = this computer only, e.g. trigger instances)\n",
+        "\n# Eingänge. extern = Audio-Trigger, Trigger-Instanzen, MIDI-Geräte, OSC, DMX-Eingang annehmen\n",
+        "\n# Inputs. external = take audio trigger, trigger instances, MIDI devices, OSC, DMX input\n",
     ));
     out.push_str(&format!(
-        "osc_eingang = {}\nosc_port = {}\n",
-        if s.inputs.osc_external { t("an", "on") } else { t("aus", "off") },
-        s.inputs.osc_port
+        "extern = {}\ntrigger_port = {}\nosc_eingang = {}\n",
+        if s.inputs.external { t("an", "on") } else { t("aus", "off") },
+        s.inputs.trigger_port,
+        s.inputs.osc.map_or(t("aus", "off").to_string(), |p| p.to_string()),
     ));
+    if !s.inputs.wires.is_empty() {
+        out.push_str(t(
+            "# Routing: Quelle -> Ziel | momentary|oneshot:<ms>|latch | dynamisch|<Prozent>%\n",
+            "# Routing: source -> target | momentary|oneshot:<ms>|latch | dynamic|<percent>%\n",
+        ));
+        for w in &s.inputs.wires {
+            out.push_str(&format!("route = {}\n", w.to_text()));
+        }
+    }
     out.push_str(t("# Tempo für Strobes im Takt: daw = aus der DAW, sonst feste BPM\n", "# Tempo for strobes on tempo: daw = from the DAW, else fixed BPM\n"));
     out.push_str(&format!("tempo = {}\n", s.inputs.fixed_bpm.map_or("daw".to_string(), fmt_num)));
     if !s.inputs.midi_devices.is_empty() {

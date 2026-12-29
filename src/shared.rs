@@ -136,7 +136,11 @@ pub struct Shared {
     pub buf_input_only: [AtomicBool; MAX_BUFS],
     pub routes: RwLock<Vec<InputRoute>>,
     pub has_routes: AtomicBool,
+    /// local trigger port / OSC input device: status lines for the window
     pub osc_status: Mutex<String>,
+    pub osc_dev_status: Mutex<String>,
+    /// notes from MIDI devices on their way to the router
+    pub dev_queue: crate::inputs::DevQueue,
     /// (wanted name, open?, status text)
     pub midi_dev_status: Mutex<Vec<(String, bool, String)>>,
     /// trigger instances / OSC senders seen by this main instance
@@ -200,6 +204,8 @@ impl Default for Shared {
             routes: RwLock::new(Vec::new()),
             has_routes: AtomicBool::new(false),
             osc_status: Mutex::new(String::new()),
+            osc_dev_status: Mutex::new(String::new()),
+            dev_queue: Mutex::new(std::collections::VecDeque::new()),
             midi_dev_status: Mutex::new(Vec::new()),
             sources_seen: Mutex::new(Vec::new()),
         }
@@ -591,15 +597,17 @@ impl Shared {
         }
         let midi_unis = unis.len();
         // universes that only an input route fills get a buffer too (sent while input arrives)
-        for r in &show.inputs.routes {
+        // DMX input only with "Allow external input"
+        let routes: &[InputRoute] = if show.inputs.external { &show.inputs.routes } else { &[] };
+        for r in routes {
             if !unis.contains(&r.universe) && unis.len() < MAX_BUFS {
                 unis.push(r.universe);
             }
         }
         if let Ok(mut g) = self.routes.write() {
-            *g = show.inputs.routes.clone();
+            *g = routes.to_vec();
         }
-        self.has_routes.store(!show.inputs.routes.is_empty(), Relaxed);
+        self.has_routes.store(!routes.is_empty(), Relaxed);
 
         for b in 0..MAX_BUFS {
             match unis.get(b) {
