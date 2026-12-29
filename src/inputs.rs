@@ -585,13 +585,11 @@ pub fn handle_osc(shared: &Shared, addr: &str, args: &[OscArg]) {
             if kind == EV_ON {
                 if let Ok(mut l) = shared.sources_seen.lock() {
                     let now = now_ms();
-                    match l.iter_mut().find(|s| s.name == name) {
-                        Some(s) => {
-                            s.last_ms = now;
-                            s.count += 1;
-                        }
-                        None if l.len() < 64 => l.push(SourceSeen { name, last_ms: now, count: 1 }),
-                        None => {}
+                    if let Some(s) = l.iter_mut().find(|s| s.name == name) {
+                        s.last_ms = now;
+                        s.count += 1;
+                    } else if l.len() < 64 {
+                        l.push(SourceSeen { name, last_ms: now, count: 1 });
                     }
                 }
             }
