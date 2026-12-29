@@ -140,6 +140,30 @@ Patch
 Help
 - [ ] Help: hover tooltips like FabFilter's help hints (chosen) – coverage of all controls still growing
 
+## Beginner friendliness (UX review 2026-12-29)
+
+Biggest levers first:
+- [ ] "No light?" check key (header/status pill): goes through output on, blackout, master,
+      MIDI arriving, note mapped, packets out, node found – and says the first thing that's wrong
+- [ ] MIDI learn: in the patch "Learn" on a line/channel, play a note in the DAW → assigned.
+      Replaces most of the MIDI channel → universe/block thinking for beginners
+- [ ] Setup wizard on first start (3 screens: where does the light go – scan network/USB; which
+      lamps – add device; which MIDI channel – learn/test), quick start card stays as reminder
+- [ ] Expert switch in Settings ("Show expert options", off): hides sACN priority, refresh rate,
+      changes only, per-channel priority, HEX values, lock, DMX in, OSC … ("Allow external
+      input" stays as a separate functional switch in Inputs)
+- [ ] Tabs in setup order and fewer: Patch · Live · Fixtures · Inputs · Settings; the network
+      monitor as a tool key ("Check network") instead of its own tab
+- [ ] One word list for the UI: keep stage words musicians know (Blackout, Patch, Fixture, Strobe),
+      say the rest in plain words (Override → "Fader holds", Lock → "Fader locked",
+      rest value → "value when no note plays", universe explained once in the help)
+- [ ] Hints: fewer always-visible grey help lines, more behind the "?" help mode; the "?" gets
+      a first-start pointer so people find it. Nothing important only in a hover
+- [ ] One primary action per screen (amber key), everything else plain
+- [ ] Live values default to %, DEC/HEX only in expert mode
+- [ ] Note cheat sheet: print/PDF "which note does what" per song/patch (from the address plan)
+- [x] Quick start step 3 jumped to Settings – the MIDI mapping is in Inputs now (fixed)
+
 ## 1.4 rc.3 (from testing rc.2)
 
 Inputs tab – order and look:

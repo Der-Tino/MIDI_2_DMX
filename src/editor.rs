@@ -1416,7 +1416,7 @@ fn quick_start(ui: &mut egui::Ui, show: &Show, st: &mut UiState) {
             ui.end_row();
             step(ui, has_midi, 3, t("MIDI-Kanal einem Universum zuordnen: dann spielen Noten das Licht", "Map a MIDI channel to a universe: then notes play the light"));
             if ui.add(skin::Key::new(t("MIDI-Zuordnung …", "MIDI mapping …"))).clicked() {
-                st.tab = Tab::Settings;
+                st.tab = Tab::Inputs;
             }
             ui.end_row();
         });
@@ -5640,7 +5640,7 @@ fn channel_matrix(ui: &mut egui::Ui, show: &Show, e: &mut PatchEntry, fmt: NoteF
             ui.label(RichText::new(t("Mehrere MIDI-Kanäle: „MIDI 2·40“ = MIDI-Kanal 2, Note 40", "Several MIDI channels: “MIDI 2·40” = MIDI channel 2, note 40")).weak());
         }
         if unmapped {
-            ui.colored_label(YELLOW, t("„–“ = keinem MIDI-Kanal zugeordnet (Einstellungen)", "“–” = not mapped to a MIDI channel (Settings)"));
+            ui.colored_label(YELLOW, t("„–“ = keinem MIDI-Kanal zugeordnet (Eingänge)", "“–” = not mapped to a MIDI channel (Inputs)"));
         }
         ui.separator();
         let b = skin::Key::new(t("Eigene Belegung", "Custom notes")).selected(*editing);
