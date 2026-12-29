@@ -149,7 +149,8 @@ Biggest levers first:
       Replaces most of the MIDI channel → universe/block thinking for beginners
 - [ ] Setup wizard on first start (3 screens: where does the light go – scan network/USB; which
       lamps – add device; which MIDI channel – learn/test), quick start card stays as reminder
-- [ ] Expert switch in Settings ("Show expert options", off): hides sACN priority, refresh rate,
+- [ ] Simple / Expert mode: a small switch in the header (not buried in Settings), new installs
+      start in Simple. Simple hides sACN priority, refresh rate,
       changes only, per-channel priority, HEX values, lock, DMX in, OSC … ("Allow external
       input" stays as a separate functional switch in Inputs)
 - [ ] Tabs in setup order and fewer: Patch · Live · Fixtures · Inputs · Settings; the network
