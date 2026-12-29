@@ -102,6 +102,11 @@ struct UiState {
     taps: Vec<f64>,
     /// "No light?" window open
     diag_open: bool,
+    /// setup assistant open, and its page
+    wizard_open: bool,
+    wizard_step: usize,
+    /// MIDI learn: waiting for a note for this patch line
+    learn: Option<Learn>,
     /// test buttons are live only while armed
     test_armed: bool,
     /// "Test hold": test buttons latch instead of acting only while held
@@ -419,6 +424,10 @@ pub fn create(params: Arc<BridgeParams>, shared: Arc<Shared>) -> Option<Box<dyn 
 
             if let Some(show) = show.as_deref() {
                 diag_window(ctx, show, &shared, st);
+                if !st.prefs.wizard_done && !st.wizard_open && !shared.inst.trigger.load(Relaxed) {
+                    st.wizard_open = true;
+                }
+                wizard_window(ctx, show, &params, &shared, st);
             }
             resize_grip(ctx, &params, st);
             track_window_size(ctx, st, now);
@@ -1464,7 +1473,13 @@ fn quick_start(ui: &mut egui::Ui, show: &Show, st: &mut UiState) {
             }
             ui.end_row();
         });
-        hint(ui, t("Verschwindet von selbst, sobald Geräte und MIDI eingerichtet sind.", "Goes away by itself once devices and MIDI are set up."));
+        ui.horizontal(|ui| {
+            if ui.add(skin::Key::new(t("Assistent starten …", "Start the assistant …"))).clicked() {
+                st.wizard_open = true;
+                st.wizard_step = 0;
+            }
+            hint(ui, t("Verschwindet von selbst, sobald Geräte und MIDI eingerichtet sind.", "Goes away by itself once devices and MIDI are set up."));
+        });
     });
     ui.add_space(6.0);
 }
@@ -2157,6 +2172,228 @@ fn diag_window(ctx: &egui::Context, show: &Show, shared: &Shared, st: &mut UiSta
     if !open {
         st.diag_open = false;
     }
+}
+
+// ---------------------------------------------------------------------------
+// Setup assistant: where does the light go – which lamps – which note
+// ---------------------------------------------------------------------------
+
+fn save_settings_now(show: &Show, shared: &Arc<Shared>, st: &mut UiState) {
+    if let Some(s) = st.settings.clone() {
+        let r = config::write_config(&show.dir, &s).map(|_| t("config.txt gespeichert", "config.txt saved").to_string());
+        if r.is_ok() {
+            st.settings_base = Some(s);
+        }
+        report(st, shared, r);
+    }
+}
+
+fn save_patch_now(show: &Show, shared: &Arc<Shared>, st: &mut UiState) {
+    let file = show.patch_file.clone();
+    let r = config::write_patch(&show.dir, &config::patch_path(&show.dir, &show.patch_name), &st.patch, &st.groups)
+        .map(|_| tf!("{file} gespeichert", "{file} saved"));
+    if r.is_ok() {
+        st.patch_base = st.patch.clone();
+        st.groups_base = st.groups.clone();
+    }
+    report(st, shared, r);
+}
+
+fn wizard_window(ctx: &egui::Context, show: &Show, params: &BridgeParams, shared: &Arc<Shared>, st: &mut UiState) {
+    if !st.wizard_open || st.add_win || shared.inst.trigger.load(Relaxed) {
+        return;
+    }
+    let mut open = true;
+    let mut finish = false;
+    let step = st.wizard_step.min(2);
+    egui::Window::new(t("Einrichten – in drei Schritten zum ersten Licht", "Setup – three steps to the first light"))
+        .id(egui::Id::new("wizard"))
+        .open(&mut open)
+        .default_width(620.0)
+        .collapsible(false)
+        .show(ctx, |ui| {
+            // the three steps as a row: where you are, what's done
+            ui.horizontal(|ui| {
+                for (i, name) in [t("1 · Wohin", "1 · Where"), t("2 · Lampen", "2 · Lamps"), t("3 · Noten", "3 · Notes")].into_iter().enumerate() {
+                    let k = skin::Key::new(name).selected(i == step);
+                    if ui.add(k).clicked() {
+                        st.wizard_step = i;
+                    }
+                }
+            });
+            ui.add_space(8.0);
+            match step {
+                0 => wizard_where(ui, show, shared, st),
+                1 => wizard_lamps(ui, show, shared, st),
+                _ => wizard_notes(ui, show, shared, st),
+            }
+            ui.add_space(10.0);
+            ui.separator();
+            ui.horizontal(|ui| {
+                if step > 0 && ui.add(skin::Key::new(t("← Zurück", "← Back"))).clicked() {
+                    st.wizard_step = step - 1;
+                }
+                if step < 2 {
+                    let next = skin::Key::new(RichText::new(t("Weiter →", "Next →")).strong().color(Color32::BLACK)).fill(skin::AMBER);
+                    if ui.add(next).clicked() {
+                        if st.settings != st.settings_base {
+                            save_settings_now(show, shared, st);
+                        }
+                        if st.patch != st.patch_base {
+                            save_patch_now(show, shared, st);
+                        }
+                        st.wizard_step = step + 1;
+                    }
+                } else {
+                    let done = skin::Key::new(RichText::new(t("Fertig", "Done")).strong().color(Color32::BLACK)).fill(skin::AMBER);
+                    if ui.add(done).clicked() {
+                        finish = true;
+                    }
+                }
+                if ui.add(skin::Key::new(t("Später", "Later"))).on_hover_text(t("Unter Einstellungen jederzeit wieder startbar.", "Can be started again any time in Settings.")).clicked() {
+                    finish = true;
+                }
+            });
+        });
+    if finish || !open {
+        if st.settings != st.settings_base {
+            save_settings_now(show, shared, st);
+        }
+        st.wizard_open = false;
+        st.prefs.wizard_done = true;
+        save_prefs(params, st);
+    }
+}
+
+fn wizard_where(ui: &mut egui::Ui, show: &Show, shared: &Arc<Shared>, st: &mut UiState) {
+    ui.label(RichText::new(t("Wohin geht das Licht?", "Where does the light go?")).strong().size(16.0));
+    ui.label(t(
+        "Über das Netzwerk zu einem Art-Net-Node (Kästchen mit Netzwerk- und DMX-Buchse) – oder direkt über einen USB-DMX-Adapter.",
+        "Over the network to an Art-Net node (a box with a network and a DMX socket) – or directly through a USB DMX adapter.",
+    ));
+    ui.add_space(6.0);
+    let Some(s) = st.settings.as_mut() else { return };
+    let u0 = s.midi.iter().flatten().map(|m| m.universe).next().unwrap_or(0);
+    let cur = s.outputs.iter().find(|o| o.universe == u0).map(|o| o.kind.clone()).unwrap_or(OutKind::ArtNet(None));
+    let mut usb = !matches!(cur, OutKind::ArtNet(_) | OutKind::Sacn(_) | OutKind::Osc(_));
+    ui.horizontal(|ui| {
+        skin::segmented(ui, &mut usb, &[(false, t("Netzwerk (Art-Net)", "Network (Art-Net)")), (true, t("USB-DMX-Adapter", "USB DMX adapter"))], false);
+    });
+    ui.add_space(6.0);
+    if !usb {
+        // back to the default Art-Net output
+        if !matches!(cur, OutKind::ArtNet(_)) {
+            s.outputs.retain(|o| o.universe != u0);
+        }
+        ui.horizontal(|ui| {
+            ui.label(t("Ziel-IP", "Target IP"));
+            ui.add(egui::TextEdit::singleline(&mut st.ip_text).desired_width(140.0));
+            if ui.add(skin::Key::new(t("Alle (Broadcast)", "All (broadcast)")).small()).clicked() {
+                st.ip_text = "255.255.255.255".into();
+            }
+        });
+        let mine: Vec<u16> = s.midi.iter().flatten().map(|m| m.universe).collect();
+        nodes_panel(ui, shared, st_ip(&st.ip_text), &mut st.ip_text, &mine);
+        match st_ip(&st.ip_text) {
+            Some(ip) => s.artnet_ip = ip,
+            None => {
+                ui.colored_label(RED, t("Keine gültige IP", "Not a valid IP"));
+            }
+        }
+        hint(ui, t(
+            "Nicht sicher? „Alle (Broadcast)“ klappt fast immer. Mit „Nodes suchen“ findest du deinen Node und kannst ihn gezielt ansprechen.",
+            "Not sure? \"All (broadcast)\" almost always works. \"Search nodes\" finds your node so you can address it directly.",
+        ));
+    } else {
+        let ports = crate::usb::list_ports();
+        if ports.is_empty() {
+            ui.colored_label(YELLOW, t("Kein USB-Adapter gefunden – einstecken und das Fenster kurz offen lassen.", "No USB adapter found – plug it in and keep this window open a moment."));
+        }
+        for p in &ports {
+            let kind = if p.pro { OutKind::EnttecPro(p.name.clone()) } else { OutKind::OpenDmx(p.name.clone()) };
+            let sel = cur == kind;
+            let label = format!("{}{}", if p.ftdi { "" } else { "⚠ " }, p.label());
+            if ui.radio(sel, label).clicked() {
+                s.outputs.retain(|o| o.universe != u0);
+                s.outputs.push(config::OutputCfg { universe: u0, kind, changes_only: false });
+            }
+        }
+        hint(ui, t(
+            "„⚠“ = kein bekannter DMX-Chip – meist ein anderes Gerät (Handy, Arduino). Unter Einstellungen → Ausgänge gibt es weitere Adapter-Typen.",
+            "\"⚠\" = not a known DMX chip – usually another device (phone, Arduino). Settings → Outputs has more adapter types.",
+        ));
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(500));
+    }
+    let _ = show;
+}
+
+fn wizard_lamps(ui: &mut egui::Ui, show: &Show, shared: &Arc<Shared>, st: &mut UiState) {
+    ui.label(RichText::new(t("Welche Lampen hängen wo?", "Which lamps hang where?")).strong().size(16.0));
+    ui.label(t(
+        "Füge jede Lampe hinzu: Typ wählen, Startadresse wie am Gerät eingestellt. Mehrere gleiche: Anzahl hochdrehen.",
+        "Add each lamp: pick its type, the start address as set on the fixture. Several of the same: turn up the amount.",
+    ));
+    ui.add_space(6.0);
+    let n: usize = st.patch.iter().map(|e| e.count.max(1)).sum();
+    if n == 0 {
+        ui.colored_label(YELLOW, t("Noch keine Lampen im Patch.", "No lamps in the patch yet."));
+    } else {
+        ui.label(tf!("{n} Lampen im Patch:", "{n} lamps in the patch:"));
+        for e in st.patch.iter().take(12) {
+            ui.label(RichText::new(format!("• {} – {} · U{} · {}{}", e.name, e.fixture, e.universe, t("Adr. ", "addr. "), e.address)).small());
+        }
+    }
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        if ui.add(skin::Key::new(RichText::new(t("+ Gerät hinzufügen …", "+ Add device …")).strong())).clicked() {
+            st.tab = Tab::Patch;
+            st.add_win = true;
+        }
+        if st.patch != st.patch_base && ui.add(skin::Key::new(t("Patch speichern", "Save patch"))).clicked() {
+            save_patch_now(show, shared, st);
+        }
+    });
+    hint(ui, t(
+        "Deine Lampe ist nicht in der Bibliothek? Unter Fixtures → My Fixtures legst du einen eigenen Typ an.",
+        "Your lamp isn't in the library? Create your own type under Fixtures → My Fixtures.",
+    ));
+}
+
+fn wizard_notes(ui: &mut egui::Ui, show: &Show, shared: &Arc<Shared>, st: &mut UiState) {
+    ui.label(RichText::new(t("Welche Note macht was?", "Which note does what?")).strong().size(16.0));
+    let Some(s) = st.settings.as_mut() else { return };
+    let mapped = s.midi.iter().any(Option::is_some);
+    if !mapped {
+        ui.label(t("Damit Noten Licht machen, braucht ein MIDI-Kanal ein Universum.", "For notes to make light, a MIDI channel needs a universe."));
+        if ui.add(skin::Key::new(t("MIDI-Kanal 1 → Universum 0 einrichten", "Set up MIDI channel 1 → universe 0"))).clicked() {
+            s.midi[0] = Some(MidiTarget { universe: 0, block: 0 });
+            save_settings_now(show, shared, st);
+        }
+        return;
+    }
+    ui.label(t(
+        "Spiel jetzt in der DAW eine Note auf der Spur mit diesem Plugin. Hier steht, was sie trifft – die Velocity ist die Helligkeit.",
+        "Now play a note in the DAW on the track with this plugin. This shows what it hits – the velocity is the brightness.",
+    ));
+    ui.add_space(4.0);
+    midi_lamp_text(ui, shared, show, st);
+    ui.add_space(6.0);
+    hint(ui, t(
+        "Lieber selbst bestimmen, welche Note welche Lampe macht? Im Patch eine Zeile aufklappen (▸) und „Noten lernen“ drücken – dann einfach die Note spielen.",
+        "Rather choose which note drives which lamp? Expand a line in the patch (▸) and press \"Learn notes\" – then just play the note.",
+    ));
+    if ui.add(skin::Key::new(t("Noten-Spickzettel (Adressplan) …", "Note cheat sheet (address plan) …"))).clicked() {
+        st.tab = Tab::Patch;
+        st.plan_open = true;
+    }
+}
+
+/// MIDI lamp + the last note and where it went, in one line
+fn midi_lamp_text(ui: &mut egui::Ui, shared: &Shared, show: &Show, st: &mut UiState) {
+    ui.horizontal(|ui| {
+        midi_lamp(ui, shared, st);
+        ui.add(skin::Key::new(RichText::new(last_midi_text(shared, Some(show), st.prefs.notes)).monospace()).lcd(Color32::from_gray(220)));
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -5930,16 +6167,60 @@ fn instance_editor(ui: &mut egui::Ui, show: &Show, e: &mut PatchEntry, id: usize
     });
 }
 
+/// MIDI learn in the patch: the next note played sets the note(s)
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Learn {
+    /// patch line (index)
+    line: usize,
+    /// one device and channel, or None = the whole line, notes counting up from the played one
+    one: Option<(usize, usize)>,
+    /// event counter when armed: only a newer note counts
+    armed: u32,
+}
+
 /// Channels of one patch line as a matrix (rows = channels, columns = devices) with the note
 /// that drives each of them – shown when a device row is expanded. With „Eigene Belegung“ each
 /// note can be set by hand; own notes are yellow.
-fn channel_matrix(ui: &mut egui::Ui, show: &Show, e: &mut PatchEntry, fmt: NoteFmt, id: usize, editing: &mut bool) {
+fn channel_matrix(ui: &mut egui::Ui, show: &Show, shared: &Shared, e: &mut PatchEntry, fmt: NoteFmt, id: usize, editing: &mut bool, learn: &mut Option<Learn>) {
     let names = line_channels(show, e);
     if names.is_empty() {
         ui.label(RichText::new(t("Keine Kanäle (Fixture fehlt?)", "No channels (fixture missing?)")).weak());
         return;
     }
     let n = e.count.max(1);
+    // MIDI learn: a new note-on arrived → it becomes the note
+    if let Some(l) = learn.filter(|l| l.line == id) {
+        let count = shared.event_count.load(Relaxed);
+        let ev = shared.last_event.load(Relaxed);
+        if count != l.armed && ev >> 24 == shared::EV_NOTE_ON {
+            let ch = ((ev >> 16) & 0x0F) as u8;
+            let first = ((ev >> 8) & 0x7F) as usize;
+            let mut set_one = |e: &mut PatchEntry, k: usize, ci: usize, nn: usize| {
+                if nn > 127 {
+                    return;
+                }
+                e.notes.retain(|o| !(o.device as usize == k && o.channel as usize == ci));
+                let def = show.default_midi_for(e.universe, show.instance_start(e, k).0 + ci);
+                if def != Some((ch, nn as u8)) {
+                    e.notes.push(config::NoteOverride { device: k as u16, channel: ci as u16, midi_ch: ch, note: nn as u8 });
+                }
+            };
+            match l.one {
+                Some((k, ci)) => set_one(e, k, ci, first),
+                None => {
+                    let len = names.len();
+                    for k in 0..n {
+                        for ci in 0..len {
+                            set_one(e, k, ci, first + k * len + ci);
+                        }
+                    }
+                }
+            }
+            e.notes.sort_by_key(|o| (o.device, o.channel));
+            *learn = None;
+        }
+    }
+    let learning = learn.is_some_and(|l| l.line == id);
     const MAX_COLS: usize = 16;
     let cols = n.min(MAX_COLS);
     let note_txt = |nn: u8| match fmt {
@@ -5975,6 +6256,23 @@ fn channel_matrix(ui: &mut egui::Ui, show: &Show, e: &mut PatchEntry, fmt: NoteF
             ui.colored_label(YELLOW, t("„–“ = keinem MIDI-Kanal zugeordnet (Eingänge)", "“–” = not mapped to a MIDI channel (Inputs)"));
         }
         ui.separator();
+        // MIDI learn for the whole line: play the first note, the rest counts up from there
+        if learning {
+            let blink = (ui.input(|i| i.time) * 2.0).fract() < 0.5;
+            ui.colored_label(if blink { YELLOW } else { skin::AMBER }, RichText::new(t("Spiel jetzt eine Note in der DAW …", "Play a note in the DAW now …")).strong());
+            if ui.add(skin::Key::new(t("Abbrechen", "Cancel")).small()).clicked() {
+                *learn = None;
+            }
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+        } else if helped(
+            ui.add(skin::Key::new(t("Noten lernen", "Learn notes"))),
+            "Drücken, dann in der DAW die Note spielen, die den ersten Kanal steuern soll – alle Kanäle bekommen ab da fortlaufende Noten.",
+            "Press, then play the note in the DAW that should drive the first channel – all channels get consecutive notes from there.",
+        )
+        .clicked()
+        {
+            *learn = Some(Learn { line: id, one: None, armed: shared.event_count.load(Relaxed) });
+        }
         let b = skin::Key::new(t("Eigene Belegung", "Custom notes")).selected(*editing);
         if helped(
             ui.add(b),
@@ -6072,7 +6370,17 @@ fn channel_matrix(ui: &mut egui::Ui, show: &Show, e: &mut PatchEntry, fmt: NoteF
                                 if own.is_some() {
                                     tint_widgets(ui, YELLOW);
                                 }
-                                skin::field(ui, |ui| ui.add(egui::DragValue::new(&mut nn).range(0..=127))).on_hover_text(t("Note", "Note")).changed()
+                                let ch = skin::field(ui, |ui| ui.add(egui::DragValue::new(&mut nn).range(0..=127))).on_hover_text(t("Note", "Note")).changed();
+                                // learn only this channel
+                                let armed = learn.is_some_and(|l| l.line == id && l.one == Some((k, ci)));
+                                if ui
+                                    .add(skin::Key::new(t("lernen", "learn")).small().selected(armed))
+                                    .on_hover_text(t("Drücken, dann die Note in der DAW spielen", "Press, then play the note in the DAW"))
+                                    .clicked()
+                                {
+                                    *learn = if armed { None } else { Some(Learn { line: id, one: Some((k, ci)), armed: shared.event_count.load(Relaxed) }) };
+                                }
+                                ch
                             })
                             .inner;
                         if a || b2 {
@@ -7008,7 +7316,7 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                             ui.add_space(4.0);
                         }
                         let mut editing = st.notes_edit.contains(&st.patch[i].name);
-                        channel_matrix(ui, show, &mut st.patch[i], fmt, i, &mut editing);
+                        channel_matrix(ui, show, shared, &mut st.patch[i], fmt, i, &mut editing, &mut st.learn);
                         let name = st.patch[i].name.clone();
                         if editing {
                             st.notes_edit.insert(name);
@@ -9477,6 +9785,17 @@ fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &
     // order by how often it's needed: how it all fits together, where the light goes,
     // which MIDI drives what – then looks, folder, REAPER, about
     settings_help(ui, show);
+    ui.add_space(4.0);
+    if helped(
+        ui.add(skin::Key::new(t("Einrichtungs-Assistent …", "Setup assistant …"))),
+        "Drei Schritte: wohin das Licht geht, welche Lampen, welche Note was macht.",
+        "Three steps: where the light goes, which lamps, which note does what.",
+    )
+    .clicked()
+    {
+        st.wizard_open = true;
+        st.wizard_step = 0;
+    }
     ui.add_space(6.0);
     outputs_section(ui, show, shared, st, &mut ip_ok);
     ui.add_space(6.0);
