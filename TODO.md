@@ -167,6 +167,11 @@ Routing (proposal, decide):
 - [ ] One table "source → target" in the main instance. Sources: trigger instances (by name),
       tempo clocks (beat × ¼ … 8, bar, triplets), MIDI devices, OSC. Targets: group / device /
       channel from the patch, or MIDI channel + note. Per row: mode, velocity fixed/dynamic
+- [ ] Trigger instances find themselves: each one gets a random ID once (saved in the project),
+      the user never sees or types it. The routing picks sources from the live list by name; the
+      ID only keeps the link when the instance is renamed. Same name twice → warning
+- [ ] Heartbeat once a second ("hello, I am Kick", with bypass state). No heartbeat for ~3 s →
+      entry grey ("not reachable"); bypassed → yellow; the list updates itself
 - [ ] Patch shows which source drives a line (badge "← Kick")
 - [ ] Tempo: besides strobe on tempo, tempo as a source in the routing (pulses on n targets)
 
