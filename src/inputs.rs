@@ -162,7 +162,7 @@ impl Default for AudioTrigger {
 
 impl AudioTrigger {
     pub fn set_sample_rate(&mut self, sr: f32) {
-        if sr.is_finite() && sr > 1000.0 {
+        if sr.is_finite() && sr >= 1000.0 {
             self.sample_rate = sr;
         }
     }
