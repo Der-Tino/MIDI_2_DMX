@@ -150,6 +150,10 @@ Inputs tab – order and look:
       the view limited to the audio trigger part
 - [ ] OSC is no section of its own: an input device of the type "OSC (port …)" next to MIDI devices
       ("Input devices": MIDI, OSC, later more)
+- [ ] Split the port: "Local Trigger Port (OSC)", default 7770, always 127.0.0.1 only – just for
+      trigger instances, under the instance role / in Settings. External OSC is an input device of
+      its own with its own port (e.g. 8000), only when added; config keys `trigger_port` and
+      `osc_eingang = <port>`
 
 Audio trigger:
 - [ ] Threshold draggable on the meter with the mouse, two handles: top (on) and bottom (off) =
