@@ -158,6 +158,12 @@ Features
     "LOCK active (n channels) – MIDI is ignored there"
   - both also in the compact bar, so they are seen with the header folded
 
+- [x] **Inputs tab** (rc.2): trigger instances (user picks main/trigger per instance, warning on
+      two mains), audio trigger, strobe on tempo (DAW/fixed/tap), MIDI devices, OSC in, DMX input
+      routes (HTP / input wins / pass-through), MIDI mapping moved from Settings
+- [x] Network outputs: "changes only" per output, sACN per-channel priority (rc.2)
+- [ ] Inputs: still open – automation slots (below), dimmer pulse on tempo for fixtures without a
+      strobe channel, OSC output of hits to other apps
 - [ ] **Input routing** (new tab "Inputs"), for an easy switch from other DAW light setups:
   - **Automation slots**: plugin parameters the host can automate (any DAW, REAPER's parameter
     modulation = sound-to-light for free). Count set in Settings (start 32, then 64/128 …),

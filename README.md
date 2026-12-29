@@ -222,6 +222,43 @@ into *My Fixtures*. Scenes and chasers have no counterpart – the show lives as
   On Windows, while the monitor listens, another Art-Net program on the same PC may miss unicast
   packets.
 
+## Inputs: trigger instances, audio trigger, tempo, OSC, DMX in
+
+The **Inputs** tab gathers everything that drives the light besides the notes of the MIDI track.
+
+**One main instance, any number of trigger instances.** The *main instance* holds the patch and
+sends. Put further instances on other tracks (kick, snare, vocals …) and set them to
+*trigger instance*: they load no patch and send no DMX, they only hand their hits and their track's
+MIDI to the main instance – over OSC on 127.0.0.1, so it also works when the DAW runs plugins in
+separate processes. The main instance lists them with a lamp per hit. Two main instances in one
+project would send over each other – the plugin warns about that.
+
+**Audio trigger.** The plugin listens to the audio of its track (it passes through unchanged).
+Above the threshold a hit becomes a note: MIDI channel and note as you set them, velocity by
+loudness if you want. Hold-off time against double triggers, note length adjustable.
+
+**Tempo.** Strobe channels can run *on tempo* (Patch → expand the line → *On tempo*): while their
+note is held, the fixture flashes at tempo × factor – ¼, ½, 1, 1.5 (triplet eighths), 2, 3, 4, 8.
+The tempo comes from the DAW, or set a fixed one / tap it.
+
+**MIDI devices.** Besides the DAW's MIDI, open a pad, keyboard or drum module directly. On Windows
+only one program can open a device at a time.
+
+**OSC.** Port 7770 by default, this computer only unless you allow other devices (⚠ on someone
+else's network better not). `/midi2dmx/note <channel> <note> <velocity>`, `/midi2dmx/master <0–1>`,
+`/midi2dmx/blackout <0|1>`, and `/<universe>/dmx/<channel> <0–1>` like QLC+.
+
+**DMX input.** Take an Art-Net, sACN or OSC universe into one of ours: *HTP* (higher value wins),
+*input wins*, or *pass-through* (the input only fills channels we haven't patched). Our own
+packets are never read back, so no loop.
+
+**Network output options** (Settings → Outputs): *changes only* sends only when something changes
+plus a keep-alive once a second – less load for WLAN nodes; a lost packet stays wrong up to a
+second. It does **not** solve conflicts with other senders – a node sees two sources either way.
+For that there is sACN *claim only patched channels* (per-channel priority): a receiver that
+supports it takes the other channels from another source. USB always sends the full universe
+continuously – that's how DMX works.
+
 ## Built for the stage
 
 - **Saving during a show doesn't drop the light:** a reload (patch, fixture or settings saved)

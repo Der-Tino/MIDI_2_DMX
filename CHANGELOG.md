@@ -10,6 +10,20 @@ Only what changed for users – beta-to-beta back-and-forth is left out.
 - **COM ports:** ports without an FTDI chip are marked ⚠ with a warning – a wrong port sends DMX
   to another device.
 - README: what the plugin does and doesn't do on your computer, and the network/COM port caveats.
+- **New tab "Inputs":** everything besides the MIDI track in one place.
+  - **Trigger instances:** one main instance holds the patch and sends; further instances on other
+    tracks (kick, snare, vocals) only hand their hits and their track's MIDI over (OSC on
+    127.0.0.1). The user picks the role per instance; two main instances get a warning.
+  - **Audio trigger:** hits in the track's audio become notes (threshold, hold-off, note length,
+    velocity by loudness).
+  - **Strobe on tempo:** strobe channels flash at DAW tempo × ¼ … 8 (triplets too) while their
+    note is held; fixed tempo and tap as an alternative.
+  - **MIDI devices** opened directly, **OSC input** (`/midi2dmx/note`, master, blackout,
+    `/<universe>/dmx/<channel>`), **DMX input** from Art-Net/sACN/OSC with HTP, input wins or
+    pass-through.
+  - The MIDI channel → universe mapping and aftertouch moved here from Settings.
+- **Network outputs:** *changes only* (keep-alive once a second, for WLAN nodes) per output, and
+  sACN *claim only patched channels* (per-channel priority).
 - **Installers:** `MIDI2DMX-windows-setup.exe` (CLAP/VST3 to choose, VST3 folder with the plugin
   icon, uninstaller) and `MIDI2DMX-macos.pkg` (into /Library/Audio/Plug-Ins, no xattr step). The
   Linux ZIP has an `install.sh`. Not signed yet – the first start asks once. The ZIPs stay as the

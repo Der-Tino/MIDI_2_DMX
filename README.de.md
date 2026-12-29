@@ -222,6 +222,43 @@ QLC+-Fixtures** nach *Meine Fixtures*. Szenen und Chaser gibt es hier nicht – 
   Unter Windows kann ein anderes Art-Net-Programm auf demselben PC Unicast-Pakete verpassen,
   solange der Monitor zuhört.
 
+## Eingänge: Trigger-Instanzen, Audio-Trigger, Tempo, OSC, DMX rein
+
+Der Tab **Eingänge** sammelt alles, was außer den Noten der MIDI-Spur das Licht steuert.
+
+**Eine Hauptinstanz, beliebig viele Trigger-Instanzen.** Die *Hauptinstanz* hat den Patch und
+sendet. Weitere Instanzen auf anderen Spuren (Kick, Snare, Gesang …) stellst du auf
+*Trigger-Instanz*: Sie laden keinen Patch und senden kein DMX, sondern geben nur ihre Treffer und
+das MIDI ihrer Spur an die Hauptinstanz weiter – per OSC an 127.0.0.1, das klappt also auch, wenn
+die DAW Plugins in getrennten Prozessen laufen lässt. Die Hauptinstanz listet sie mit einer Lampe
+pro Treffer. Zwei Hauptinstanzen in einem Projekt würden übereinander senden – das Plugin warnt.
+
+**Audio-Trigger.** Das Plugin hört auf das Audio seiner Spur (es geht unverändert durch). Über der
+Schwelle wird ein Treffer zur Note: MIDI-Kanal und Note wie eingestellt, Velocity auf Wunsch nach
+Lautstärke. Sperrzeit gegen Doppel-Auslöser, Notenlänge einstellbar.
+
+**Tempo.** Strobe-Kanäle können *im Takt* laufen (Patch → Zeile aufklappen → *Im Takt*): Solange
+ihre Note gehalten wird, blitzt das Gerät mit Tempo × Faktor – ¼, ½, 1, 1,5 (Achtel-Triolen), 2,
+3, 4, 8. Das Tempo kommt aus der DAW, oder fest / per Tap.
+
+**MIDI-Geräte.** Neben dem MIDI aus der DAW ein Pad, Keyboard oder Drum-Modul direkt öffnen. Unter
+Windows kann ein Gerät nur ein Programm gleichzeitig öffnen.
+
+**OSC.** Standard-Port 7770, nur dieser Rechner – außer du erlaubst andere Geräte (⚠ in fremden
+Netzen besser nicht). `/midi2dmx/note <Kanal> <Note> <Velocity>`, `/midi2dmx/master <0–1>`,
+`/midi2dmx/blackout <0|1>` und `/<Universum>/dmx/<Kanal> <0–1>` wie bei QLC+.
+
+**DMX-Eingang.** Ein Art-Net-, sACN- oder OSC-Universum in eines von unseren holen: *HTP* (der
+höhere Wert gewinnt), *Eingang hat Vorrang* oder *Durchreichen* (der Eingang füllt nur Kanäle, die
+wir nicht gepatcht haben). Unsere eigenen Pakete werden nie zurückgelesen – keine Schleife.
+
+**Optionen für Netzwerk-Ausgänge** (Einstellungen → Ausgänge): *Nur Änderungen* sendet nur bei
+Änderungen plus einmal pro Sekunde zur Sicherheit – weniger Funklast für WLAN-Nodes; ein verlorenes
+Paket bleibt bis zu eine Sekunde falsch. Konflikte mit anderen Sendern löst das **nicht** – ein
+Node sieht so oder so zwei Quellen. Dafür gibt es bei sACN *Nur gepatchte Kanäle beanspruchen*
+(Priorität pro Kanal): Ein Empfänger, der das kann, nimmt die übrigen Kanäle von einer anderen
+Quelle. USB sendet immer das ganze Universum, ununterbrochen – so funktioniert DMX.
+
 ## Für die Bühne gebaut
 
 - **Speichern während der Show lässt das Licht stehen:** Beim Neuladen (Patch, Fixture oder
