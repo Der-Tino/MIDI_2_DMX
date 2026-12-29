@@ -140,6 +140,36 @@ Patch
 Help
 - [ ] Help: hover tooltips like FabFilter's help hints (chosen) – coverage of all controls still growing
 
+## 1.4 rc.3 (from testing rc.2)
+
+Inputs tab – order and look:
+- [ ] Order: 1. role (Main Instance / Audio Trigger Instance) right in the section head, no extra
+      "Role" line · 2. MIDI channels · 3. routing (sources → targets) · 4. input devices · 5. DMX in
+- [ ] Name field only for a trigger instance
+- [ ] Trigger instance: header reduced (no Master/Out …), all other tabs greyed out (not hidden),
+      the view limited to the audio trigger part
+- [ ] OSC is no section of its own: an input device of the type "OSC (port …)" next to MIDI devices
+      ("Input devices": MIDI, OSC, later more)
+
+Audio trigger:
+- [ ] Threshold draggable on the meter with the mouse, two handles: top (on) and bottom (off) =
+      hysteresis; numbers stay as fields
+- [ ] Hold-off stays (important)
+- [ ] Modes: Momentary (on while above the bottom threshold – long notes keep going),
+      One-shot (fixed note length), Latch (each hit toggles on/off)
+- [ ] Several targets per trigger (see routing)
+
+Routing (proposal, decide):
+- [ ] One table "source → target" in the main instance. Sources: trigger instances (by name),
+      tempo clocks (beat × ¼ … 8, bar, triplets), MIDI devices, OSC. Targets: group / device /
+      channel from the patch, or MIDI channel + note. Per row: mode, velocity fixed/dynamic
+- [ ] Patch shows which source drives a line (badge "← Kick")
+- [ ] Tempo: besides strobe on tempo, tempo as a source in the routing (pulses on n targets)
+
+Tabs:
+- [ ] "Fixture Library" = Library + My Fixtures in one tab with sub-tabs "My Fixtures" /
+      "Built-in library" (as in Add Device) – frees room in the tab row
+
 ## 1.4 (from testing 1.3.0)
 
 Features
