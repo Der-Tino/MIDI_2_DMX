@@ -100,6 +100,8 @@ struct UiState {
     /// Inputs tab: MIDI devices of this computer (scanned on request) and tap tempo
     midi_devs: Option<Result<Vec<String>, String>>,
     taps: Vec<f64>,
+    /// "No light?" window open
+    diag_open: bool,
     /// test buttons are live only while armed
     test_armed: bool,
     /// "Test hold": test buttons latch instead of acting only while held
@@ -388,8 +390,10 @@ pub fn create(params: Arc<BridgeParams>, shared: Arc<Shared>) -> Option<Box<dyn 
                     ui.label(t("Lade Konfiguration …", "Loading configuration …"));
                     return;
                 };
+                EXPERT.store(st.prefs.expert, Relaxed);
                 if st.tab == Tab::Library {
                     // own scroll areas (manufacturer list and details)
+                    fixtures_subtabs(ui, st);
                     library_tab(ui, show, &shared, st);
                     return;
                 }
@@ -403,13 +407,19 @@ pub fn create(params: Arc<BridgeParams>, shared: Arc<Shared>) -> Option<Box<dyn 
                         Tab::Live => live_tab(ui, show, &shared, master, shared.sending(), st),
                         Tab::Monitor => monitor_tab(ui, show, &shared, master, shared.sending(), st),
                         Tab::Patch => patch_tab(ui, show, &params, &shared, st),
-                        Tab::Fixtures => fixtures_tab(ui, show, &shared, st),
+                        Tab::Fixtures => {
+                            fixtures_subtabs(ui, st);
+                            fixtures_tab(ui, show, &shared, st)
+                        }
                         Tab::Library => {}
                         Tab::Inputs => inputs_tab(ui, show, &params, &shared, st),
                         Tab::Settings => settings_tab(ui, show, &params, &shared, st),
                     });
             });
 
+            if let Some(show) = show.as_deref() {
+                diag_window(ctx, show, &shared, st);
+            }
             resize_grip(ctx, &params, st);
             track_window_size(ctx, st, now);
 
@@ -428,6 +438,12 @@ pub fn create(params: Arc<BridgeParams>, shared: Arc<Shared>) -> Option<Box<dyn 
 /// Framed block with a title – visually separates logical groups
 /// Help mode (the "?" top right): hovering things explains them, hint lines are shown
 static HELP: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Expert mode: every option visible (Simple hides what a beginner doesn't need)
+static EXPERT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn expert() -> bool {
+    EXPERT.load(Relaxed)
+}
 
 fn help_on() -> bool {
     HELP.load(Relaxed)
@@ -1091,6 +1107,11 @@ fn header_rows(
             egui::vec2(if one_line { avail - ctrl_w - 24.0 } else { avail }, 0.0),
             egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true),
             |ui| {
+            // an audio trigger instance has no master, output or patch – just say what it is
+            if shared.inst.trigger.load(Relaxed) {
+                trigger_header_row(ui, shared);
+                return;
+            }
             // the switches act at once (shared); the host parameter follows for saving/automation
             let mut m = shared.master();
             // not at 100 %: yellow, at 0 %: red – a dimmed show must stand out
@@ -1140,6 +1161,9 @@ fn header_rows(
         .map(|b| shared.buf_universe[b].load(Relaxed).to_string())
         .collect();
     let errors = shared.send_errors.load(Relaxed);
+    if shared.inst.trigger.load(Relaxed) {
+        return;
+    }
     output_status_line(ui, show, shared, st, &target);
     ui.horizontal_wrapped(|ui| {
         rack_label(ui, "Patch", None);
@@ -1201,6 +1225,18 @@ fn header_rows(
 
 }
 
+/// Header of an audio trigger instance: its name, a lamp per hit, where the hits go
+fn trigger_header_row(ui: &mut egui::Ui, shared: &Shared) {
+    let c = shared.instance();
+    rack_label(ui, "Trigger", Some(YELLOW));
+    let name = if c.name.trim().is_empty() { t("(ohne Namen)", "(no name)").to_string() } else { c.name.clone() };
+    ui.label(RichText::new(format!("Audio Trigger Instance „{name}“")).strong());
+    let age = crate::inputs::now_ms().saturating_sub(shared.inst.hit_ms.load(Relaxed));
+    let (r, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
+    ui.painter().circle_filled(r.center(), 5.0, if c.audio && age < 150 { YELLOW } else { Color32::from_gray(55) });
+    ui.label(RichText::new(t("→ gibt ihre Treffer an die Main Instance", "→ hands its hits to the main instance")).weak());
+}
+
 /// Work the header used to do on the side – runs whether the header is shown or not
 fn header_background(shared: &Shared, show: Option<&Show>, st: &mut UiState) {
     // daily update check (background)
@@ -1215,6 +1251,14 @@ fn header_background(shared: &Shared, show: Option<&Show>, st: &mut UiState) {
 /// Size, language, donate, help mode and header toggle – top right, in both header styles.
 /// Call inside a right-to-left layout.
 fn top_right_controls(ui: &mut egui::Ui, params: &BridgeParams, shared: &Shared, st: &mut UiState) {
+    // Simple / Expert: what a beginner doesn't need stays out of sight
+    let mut expert = st.prefs.expert;
+    if skin::segmented(ui, &mut expert, &[(false, "Simple"), (true, "Expert")], true) {
+        st.prefs.expert = expert;
+        EXPERT.store(expert, Relaxed);
+        save_prefs(params, st);
+    }
+    ui.add_space(4.0);
     // left to right: help, support, language, then "Size 125 %" (label before its value)
     // help mode: while on, hovering things explains them
     let help_btn = skin::Key::new(RichText::new(" ? ").strong())
@@ -1787,49 +1831,331 @@ fn tab_buttons(ui: &mut egui::Ui, shared: &Shared, st: &mut UiState) {
     let settings_dirty = st.settings != st.settings_base;
     let fx_dirty = st.fx_edit.as_ref().is_some_and(|f| f.dirty());
     let live_ovr = shared.override_state().0;
+    let trigger = shared.inst.trigger.load(Relaxed);
+    // a trigger instance has nothing but its inputs: everything else stays visible, greyed
+    if trigger && st.tab != Tab::Inputs {
+        st.tab = Tab::Inputs;
+    }
     let tabs = [
         (Tab::Live, "Live", false),
         (Tab::Patch, "Patch", patch_dirty),
-        (Tab::Fixtures, t("Meine Fixtures", "My Fixtures"), fx_dirty),
-        (Tab::Library, t("Fixture-Bibliothek", "Fixture Library"), false),
-        (Tab::Monitor, t("Netzwerk-Monitor", "Network monitor"), false),
+        (Tab::Fixtures, "Fixtures", fx_dirty),
         (Tab::Inputs, t("Eingänge", "Inputs"), false),
         (Tab::Settings, t("Einstellungen", "Settings"), settings_dirty),
     ];
     for (tab, label, dirty) in tabs {
-            let text = if dirty { format!("{label} •") } else { label.to_string() };
-            // real buttons: the inactive ones keep their grey frame; selected ones keep the
-            // rounded corners (egui would square them)
-            // big glossy keys, easy to hit; the open tab is lit amber
-            // big keys under the full header; folded, the bar stays one slim line
-            let mut b = if st.prefs.header_full {
-                skin::Key::new(RichText::new(text).strong().size(14.0)).selected(st.tab == tab).chunky()
+        let text = if dirty { format!("{label} •") } else { label.to_string() };
+        // Fixtures holds two sub-tabs (My Fixtures, Fixture Library)
+        let selected = st.tab == tab || (tab == Tab::Fixtures && st.tab == Tab::Library);
+        let mut b = if st.prefs.header_full {
+            skin::Key::new(RichText::new(text).strong().size(14.0)).selected(selected).chunky()
+        } else {
+            skin::Key::new(RichText::new(text).strong()).selected(selected)
+        };
+        // Live shows the state of the fader area: red = test, yellow = fader overrides
+        if tab == Tab::Live {
+            if st.test_armed {
+                b = b.fill(RED.gamma_multiply(if selected { 0.9 } else { 0.55 }));
+            } else if live_ovr {
+                b = b.fill(YELLOW.gamma_multiply(if selected { 0.75 } else { 0.4 }));
+            }
+        }
+        let tip = match tab {
+            Tab::Live => t("Live: was gerade rausgeht, Fader zum Übersteuern, Gerätetest.", "Live: what goes out right now, faders to override, fixture test."),
+            Tab::Patch => t("Patch: welche Geräte wo hängen – und welche Note was steuert.", "Patch: which fixtures hang where – and which note drives what."),
+            Tab::Fixtures => t(
+                "Fixtures: deine eigenen Gerätetypen (My Fixtures) und die fertige Bibliothek (Fixture Library).",
+                "Fixtures: your own fixture types (My Fixtures) and the ready-made library (Fixture Library).",
+            ),
+            Tab::Inputs => t(
+                "Eingänge: welcher MIDI-Kanal wohin geht, Tempo, Audio-Trigger und externe Geräte – und ob diese Instanz die Main Instance ist.",
+                "Inputs: which MIDI channel goes where, tempo, audio trigger and external devices – and whether this is the main instance.",
+            ),
+            Tab::Settings => t("Einstellungen: Ausgänge, Netzwerk, Sprache, Updates.", "Settings: outputs, network, language, updates."),
+            _ => "",
+        };
+        let enabled = !trigger || tab == Tab::Inputs;
+        let r = ui.add_enabled(enabled, b);
+        let r = if !enabled {
+            r.on_disabled_hover_text(t("Nicht in einer Audio Trigger Instance – die liefert nur Treffer.", "Not in an audio trigger instance – it only delivers hits."))
+        } else {
+            r
+        };
+        if helped(r, tip, tip).clicked() {
+            st.tab = if tab == Tab::Fixtures && st.tab == Tab::Library { Tab::Library } else { tab };
+            st.info = None;
+        }
+    }
+    // the network monitor is a tool for looking for faults, not a place you work in
+    if !trigger {
+        ui.add_space(10.0);
+        let k = skin::Key::new(t("Netzwerk prüfen", "Check network")).selected(st.tab == Tab::Monitor);
+        if helped(
+            ui.add(k),
+            "Netzwerk-Monitor: zeigt, was im Netz an DMX unterwegs ist (Art-Net und sACN) – wer sendet, auf welchem Universum, ob sich etwas überschneidet.",
+            "Network monitor: shows the DMX on the network (Art-Net and sACN) – who sends, on which universe, whether anything overlaps.",
+        )
+        .clicked()
+        {
+            st.tab = if st.tab == Tab::Monitor { Tab::Live } else { Tab::Monitor };
+        }
+        let k = skin::Key::new(t("Kein Licht?", "No light?")).selected(st.diag_open);
+        if helped(
+            ui.add(k),
+            "Geht die ganze Kette durch – Ausgabe, Blackout, Master, MIDI, Zuordnung, Netzwerk – und sagt, wo es hakt.",
+            "Goes through the whole chain – output, blackout, master, MIDI, mapping, network – and says where it gets stuck.",
+        )
+        .clicked()
+        {
+            st.diag_open = !st.diag_open;
+        }
+    }
+}
+
+/// My Fixtures / Fixture Library – the two halves of the Fixtures tab
+fn fixtures_subtabs(ui: &mut egui::Ui, st: &mut UiState) {
+    ui.horizontal(|ui| {
+        let mut lib = st.tab == Tab::Library;
+        if skin::segmented(ui, &mut lib, &[(false, "My Fixtures"), (true, "Fixture Library")], false) {
+            st.tab = if lib { Tab::Library } else { Tab::Fixtures };
+        }
+        ui.label(
+            RichText::new(if lib {
+                t("Fertige Gerätetypen suchen und übernehmen.", "Find ready-made fixture types and take them over.")
             } else {
-                skin::Key::new(RichText::new(text).strong()).selected(st.tab == tab)
-            };
-            // Live shows the state of the fader area: red = test, yellow = fader overrides
-            if tab == Tab::Live {
-                if st.test_armed {
-                    b = b.fill(RED.gamma_multiply(if st.tab == tab { 0.9 } else { 0.55 }));
-                } else if live_ovr {
-                    b = b.fill(YELLOW.gamma_multiply(if st.tab == tab { 0.75 } else { 0.4 }));
+                t("Eigene Gerätetypen anlegen, aus Vorlagen ableiten, in Ordner sortieren.", "Create your own fixture types, derive them from templates, sort them into folders.")
+            })
+            .weak(),
+        );
+    });
+    ui.add_space(4.0);
+}
+
+// ---------------------------------------------------------------------------
+// "No light?" – the whole chain, step by step
+// ---------------------------------------------------------------------------
+
+/// One step of the check: ok?, what it says, where to fix it
+struct DiagStep {
+    ok: bool,
+    /// only a hint (yellow), not a stopper
+    soft: bool,
+    text: String,
+    fix: Option<Tab>,
+}
+
+fn diagnose(show: &Show, shared: &Shared, st: &UiState) -> Vec<DiagStep> {
+    let mut v = Vec::new();
+    let mut step = |ok: bool, soft: bool, good: String, bad: String, fix: Option<Tab>| {
+        v.push(DiagStep { ok, soft, text: if ok { good } else { bad }, fix: if ok { None } else { fix } });
+    };
+    // 1. the plugin itself
+    step(
+        !shared.bypassed.load(Relaxed),
+        false,
+        t("Plugin läuft (nicht umgangen)", "Plugin runs (not bypassed)").into(),
+        t("Das Plugin ist in der DAW umgangen (Bypass) – dort wieder einschalten.", "The plugin is bypassed in the DAW – switch it back on there.").into(),
+        None,
+    );
+    step(
+        !shared.inst.trigger.load(Relaxed),
+        false,
+        t("Main Instance – sendet selbst", "Main instance – sends itself").into(),
+        t("Diese Instanz ist eine Audio Trigger Instance und sendet nichts. Licht kommt aus der Main Instance.", "This is an audio trigger instance and sends nothing. The light comes from the main instance.").into(),
+        Some(Tab::Inputs),
+    );
+    step(
+        shared.out_on.load(Relaxed),
+        false,
+        t("Ausgabe ist an", "Output is on").into(),
+        t("Ausgabe ist aus – oben „Ausgabe“ drücken.", "Output is off – press \"Output\" at the top.").into(),
+        None,
+    );
+    step(
+        !shared.blackout_on.load(Relaxed),
+        false,
+        t("Kein Blackout", "No blackout").into(),
+        t("Blackout ist an – oben „Blackout“ drücken.", "Blackout is on – press \"Blackout\" at the top.").into(),
+        None,
+    );
+    let m = shared.master();
+    step(
+        m > 0.001,
+        false,
+        tf!("Master steht auf {:.0} %", "Master is at {:.0} %", m * 100.0),
+        t("Master steht auf 0 % – oben hochziehen.", "Master is at 0 % – pull it up at the top.").into(),
+        None,
+    );
+    // 2. configuration
+    let errs = show.error_count();
+    step(
+        errs == 0,
+        false,
+        t("Konfiguration ohne Fehler", "Configuration without errors").into(),
+        tf!("{errs} Fehler in der Konfiguration – im Live-Tab stehen sie oben.", "{errs} errors in the configuration – they are listed at the top of the Live tab."),
+        Some(Tab::Live),
+    );
+    step(
+        !show.fixtures.is_empty(),
+        false,
+        tf!("{} Geräte im Patch", "{} fixtures in the patch", show.fixtures.len()),
+        t("Noch keine Geräte im Patch – „+ Gerät hinzufügen“.", "No fixtures in the patch yet – \"+ Add device\".").into(),
+        Some(Tab::Patch),
+    );
+    let mapped = show.midi.iter().any(Option::is_some);
+    step(
+        mapped,
+        false,
+        t("MIDI-Kanal ist einem Universum zugeordnet", "A MIDI channel is mapped to a universe").into(),
+        t("Kein MIDI-Kanal zugeordnet – unter Eingänge einen MIDI-Kanal einem Universum zuordnen.", "No MIDI channel mapped – map one to a universe under Inputs.").into(),
+        Some(Tab::Inputs),
+    );
+    // fixtures on universes that no MIDI channel reaches
+    let reached: Vec<u16> = show.midi.iter().flatten().map(|t| t.universe).collect();
+    let lost = show.fixtures.iter().filter(|f| !reached.contains(&f.universe)).count();
+    step(
+        lost == 0,
+        true,
+        t("Alle Geräte liegen auf einem zugeordneten Universum", "All fixtures sit on a mapped universe").into(),
+        tf!("{lost} Geräte liegen auf einem Universum ohne MIDI-Kanal – die bekommen keine Noten.", "{lost} fixtures sit on a universe without a MIDI channel – they get no notes."),
+        Some(Tab::Inputs),
+    );
+    // 3. MIDI
+    let n = shared.event_count.load(Relaxed);
+    step(
+        n > 0,
+        false,
+        tf!("MIDI kommt an ({n} Nachrichten)", "MIDI arrives ({n} messages)"),
+        t(
+            "Noch kein MIDI angekommen. Spielt die Spur? Geht ihr MIDI in dieses Plugin (Plugin auf der MIDI-Spur, Spur nicht stumm)?",
+            "No MIDI has arrived yet. Is the track playing? Does its MIDI go into this plugin (plugin on the MIDI track, track not muted)?",
+        )
+        .into(),
+        None,
+    );
+    if n > 0 {
+        let ev = shared.last_event.load(Relaxed);
+        let ch = ((ev >> 16) & 0x0F) as u8;
+        let note = ((ev >> 8) & 0xFF) as u8;
+        let hits = show.note_slot.contains_key(&(ch, note))
+            || show.midi[ch as usize].is_some_and(|m| show.lookup(m.universe, m.first_slot() + note as usize).is_some());
+        step(
+            hits,
+            true,
+            tf!("Letzte Note (Kanal {}, Note {}) trifft ein Gerät", "Last note (channel {}, note {}) hits a fixture", ch + 1, note),
+            tf!(
+                "Letzte Note (Kanal {}, Note {}) trifft kein Gerät – im Patch nachsehen, welche Noten die Geräte haben.",
+                "Last note (channel {}, note {}) hits no fixture – check in the patch which notes the fixtures have.",
+                ch + 1,
+                note
+            ),
+            Some(Tab::Patch),
+        );
+    }
+    // 4. out into the world
+    step(
+        st.rate > 0.5 || shared.usb_status.lock().map(|g| g.iter().any(|x| x.level == crate::usb::UsbLevel::Ok)).unwrap_or(false),
+        false,
+        tf!("Es wird gesendet ({:.0} Pakete/s)", "Sending ({:.0} packets/s)", st.rate),
+        t("Es geht nichts raus – Ausgänge unter Einstellungen prüfen.", "Nothing goes out – check the outputs in Settings.").into(),
+        Some(Tab::Settings),
+    );
+    let net = shared.net_error.lock().ok().and_then(|g| g.clone());
+    let errors = shared.send_errors.load(Relaxed);
+    step(
+        net.is_none() && errors == 0,
+        false,
+        t("Keine Netzwerkfehler", "No network errors").into(),
+        match net {
+            Some(e) => tf!("Netzwerk: {e}", "Network: {e}"),
+            None => tf!("{errors} Sendefehler – Kabel/WLAN und Ziel-IP prüfen.", "{errors} send errors – check cable/WLAN and target IP."),
+        },
+        Some(Tab::Settings),
+    );
+    if let Ok(g) = shared.usb_status.lock() {
+        for u in g.iter().filter(|u| u.level != crate::usb::UsbLevel::Ok) {
+            step(false, u.level == crate::usb::UsbLevel::Warn, String::new(), format!("USB: {}", u.text), Some(Tab::Settings));
+        }
+    }
+    let bc = show.artnet_ip.octets()[3] == 255;
+    step(
+        !bc,
+        true,
+        t("Art-Net geht gezielt an eine Node-IP", "Art-Net goes to one node IP").into(),
+        t(
+            "Art-Net geht per Broadcast an alle. Klappt meistens – wenn nicht: unter Einstellungen „Nodes suchen“ und die IP deines Nodes eintragen.",
+            "Art-Net goes out as broadcast to everyone. Usually works – if not: \"Find nodes\" in Settings and enter your node's IP.",
+        )
+        .into(),
+        Some(Tab::Settings),
+    );
+    step(
+        crate::inputs::main_instances() <= 1,
+        false,
+        t("Nur eine Main Instance", "Only one main instance").into(),
+        t("Mehrere Main Instances senden übereinander – alle bis auf eine zur Audio Trigger Instance machen.", "Several main instances send over each other – make all but one an audio trigger instance.").into(),
+        Some(Tab::Inputs),
+    );
+    v
+}
+
+fn diag_window(ctx: &egui::Context, show: &Show, shared: &Shared, st: &mut UiState) {
+    if !st.diag_open {
+        return;
+    }
+    let steps = diagnose(show, shared, st);
+    let first = steps.iter().position(|s| !s.ok && !s.soft);
+    let mut open = true;
+    let mut go: Option<Tab> = None;
+    egui::Window::new(t("Kein Licht? – die Kette Schritt für Schritt", "No light? – the chain step by step"))
+        .id(egui::Id::new("diagwin"))
+        .open(&mut open)
+        .default_width(560.0)
+        .collapsible(false)
+        .show(ctx, |ui| {
+            match first {
+                Some(i) => {
+                    ui.colored_label(RED, RichText::new(tf!("Hier hakt es: {}", "This is where it gets stuck: {}", steps[i].text)).strong());
+                }
+                None => {
+                    ui.colored_label(GREEN, RichText::new(t(
+                        "Im Plugin sieht alles gut aus. Bleibt es dunkel: Node/Interface an, DMX-Kabel, Startadresse am Gerät, Gerät im richtigen Modus?",
+                        "Everything looks fine in the plugin. Still dark: node/interface on, DMX cable, start address on the fixture, fixture in the right mode?",
+                    )).strong());
                 }
             }
-            let tip = match tab {
-                Tab::Live => t("Live: was gerade rausgeht, Fader zum Übersteuern, Gerätetest.", "Live: what goes out right now, faders to override, fixture test."),
-                Tab::Patch => t("Patch: welche Geräte wo hängen – und welche Note was steuert.", "Patch: which fixtures hang where – and which note drives what."),
-                Tab::Fixtures => t("Meine Fixtures: eigene Gerätetypen anlegen, aus Vorlagen ableiten, in Ordner sortieren.", "My Fixtures: create your own fixture types, derive them from templates, sort them into folders."),
-                Tab::Library => t("Fixture-Bibliothek: fertige Gerätetypen suchen und übernehmen.", "Fixture Library: find ready-made fixture types and take them over."),
-                Tab::Monitor => t("Netzwerk-Monitor: was im Netz an DMX unterwegs ist (Art-Net und sACN), als Oszilloskop.", "Network monitor: the DMX on the network (Art-Net and sACN), as an oscilloscope."),
-                Tab::Inputs => t("Eingänge: MIDI-Kanäle, MIDI-Geräte, OSC, Audio-Trigger, Tempo, DMX aus dem Netz – und ob diese Instanz Haupt- oder Trigger-Instanz ist.", "Inputs: MIDI channels, MIDI devices, OSC, audio trigger, tempo, DMX from the network – and whether this instance is the main or a trigger instance."),
-                Tab::Settings => t("Einstellungen: Ausgänge, Netzwerk, Sprache, Updates.", "Settings: outputs, network, language, updates."),
-            };
-            let r = ui.add(b);
-            if helped(r, tip, tip).clicked()
-            {
-                st.tab = tab;
-                st.info = None;
-            }
+            ui.add_space(6.0);
+            egui::Grid::new("diaggrid").num_columns(3).spacing([8.0, 4.0]).show(ui, |ui| {
+                for s in &steps {
+                    let (mark, col) = if s.ok {
+                        ("✔", GREEN)
+                    } else if s.soft {
+                        ("!", YELLOW)
+                    } else {
+                        ("✖", RED)
+                    };
+                    ui.colored_label(col, RichText::new(mark).strong());
+                    ui.label(s.text.as_str());
+                    match s.fix {
+                        Some(tab) => {
+                            if ui.add(skin::Key::new(t("Hin …", "Go …")).small()).clicked() {
+                                go = Some(tab);
+                            }
+                        }
+                        None => {
+                            ui.label("");
+                        }
+                    }
+                    ui.end_row();
+                }
+            });
+        });
+    if let Some(tab) = go {
+        st.tab = tab;
+        st.diag_open = false;
+    }
+    if !open {
+        st.diag_open = false;
     }
 }
 
@@ -1975,12 +2301,15 @@ fn live_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, output
                 ui.label(RichText::new("Fader").strong());
                 ui.add_space(8.0);
                 // how the values are shown
-                let mut fmt = st.prefs.value_fmt;
-                if skin::segmented(ui, &mut fmt, &[(0u8, "DEC"), (1, "%"), (2, "HEX")], true) {
-                    st.prefs.value_fmt = fmt;
-                    st.prefs_dirty = true;
+                // Simple shows percent; DEC and HEX are for people who think in DMX values
+                if expert() {
+                    let mut fmt = st.prefs.value_fmt;
+                    if skin::segmented(ui, &mut fmt, &[(0u8, "DEC"), (1, "%"), (2, "HEX")], true) {
+                        st.prefs.value_fmt = fmt;
+                        st.prefs_dirty = true;
+                    }
+                    ui.separator();
                 }
-                ui.separator();
                 if ui
                     .add_enabled(any_ovr, skin::Key::new(t("Fader zurücksetzen", "Reset faders")))
                     .on_hover_text(t(
@@ -4764,7 +5093,7 @@ fn fader_block(
                         ),
                     );
                 }
-                let vfmt = st.prefs.value_fmt;
+                let vfmt = if expert() { st.prefs.value_fmt } else { 1 };
                 egui::Grid::new("chans").striped(true).show(ui, |ui| {
                     let mut heads = vec![
                         "DMX",
@@ -4837,6 +5166,9 @@ fn fader_block(
                                         } else {
                                             shared.set_manual(b, slot, v);
                                         }
+                                    }
+                                    if !expert() && !locked {
+                                        return;
                                     }
                                     let lock = RichText::new(if locked { "🔒" } else { "🔓" })
                                         .color(if locked { YELLOW } else { Color32::from_gray(110) });
@@ -8028,9 +8360,11 @@ fn outputs_section(ui: &mut egui::Ui, show: &Show, shared: &Arc<Shared>, st: &mu
     unis.dedup();
 
     section(ui, t("Ausgänge je Universum", "Outputs per universe"), |ui| {
-        egui::Grid::new("outgrid").striped(true).num_columns(5).show(ui, |ui| {
-            for h in ["Uni.", t("Ausgang", "Output"), t("Ziel / Port", "Target / port"), "Status", t("Nur Änderungen", "Changes only")] {
-                ui.label(RichText::new(h).strong());
+        let xp = expert();
+        egui::Grid::new("outgrid").striped(true).num_columns(if xp { 5 } else { 4 }).show(ui, |ui| {
+            let heads = ["Uni.", t("Ausgang", "Output"), t("Ziel / Port", "Target / port"), "Status", t("Nur Änderungen", "Changes only")];
+            for h in &heads[..if xp { 5 } else { 4 }] {
+                ui.label(RichText::new(*h).strong());
             }
             ui.end_row();
             for &u in &unis {
@@ -8189,14 +8523,14 @@ fn outputs_section(ui: &mut egui::Ui, show: &Show, shared: &Arc<Shared>, st: &mu
                 // network: only send on change (+ keep-alive once a second) – for WLAN nodes
                 let is_net = matches!(kind, OutKind::ArtNet(_) | OutKind::Sacn(_));
                 let mut chg = idx.is_some_and(|i| s.outputs[i].changes_only);
-                if is_net {
+                if is_net && xp {
                     ui.checkbox(&mut chg, "").on_hover_text(t(
                         "Nur senden, wenn sich etwas ändert, plus einmal pro Sekunde zur Sicherheit. Weniger Funklast für WLAN-Nodes. \
                          ⚠ Geht ein Paket verloren, bleibt bis zu eine Sekunde ein falscher Wert stehen. Löst keine Konflikte mit anderen Sendern.",
                         "Send only when something changes, plus once a second to be safe. Less load for WLAN nodes. \
                          ⚠ If a packet gets lost, a wrong value stays for up to a second. Does not solve conflicts with other senders.",
                     ));
-                } else {
+                } else if xp {
                     ui.label("");
                 }
                 ui.end_row();
@@ -8229,7 +8563,7 @@ fn outputs_section(ui: &mut egui::Ui, show: &Show, shared: &Arc<Shared>, st: &mu
         // settings that only matter for some outputs: shown when one of them is used
         let any_sacn = s.outputs.iter().any(|o| matches!(o.kind, OutKind::Sacn(_)));
         let any_open = s.outputs.iter().any(|o| matches!(o.kind, OutKind::OpenDmx(_) | OutKind::EurolitePro(_)));
-        if any_sacn || any_open {
+        if (any_sacn || any_open) && expert() {
             ui.add_space(4.0);
             ui.horizontal(|ui| {
                 if any_sacn {
@@ -8811,6 +9145,7 @@ fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &
                             ui.end_row();
                         }
                     }
+                    if expert() {
                     ui.label("Port");
                     ui.horizontal(|ui| {
                         skin::field(ui, |ui| ui.add(egui::DragValue::new(&mut s.artnet_port).range(1..=65535)));
@@ -8838,6 +9173,7 @@ fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &
                         }
                     });
                     ui.end_row();
+                    }
                 });
                 if helped(ui.add(skin::Key::new(t("Alles auf Standard", "Reset all to default"))), "Setzt alle Einstellungen dieses Bereichs zurück (noch nicht gespeichert).", "Resets all settings of this section (not saved yet).").clicked() {
                     *ip_text = "255.255.255.255".into();

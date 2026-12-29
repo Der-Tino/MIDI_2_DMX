@@ -3094,6 +3094,10 @@ pub struct UiPrefs {
     pub example_hint_closed: bool,
     /// look of the editor (Rack '02, Classic …)
     pub skin: crate::skin::Skin,
+    /// Expert mode shows every option; Simple hides the ones a beginner doesn't need
+    pub expert: bool,
+    /// the setup assistant ran (or was skipped) – it opens by itself only on a fresh install
+    pub wizard_done: bool,
 }
 
 /// Default test look: light without strobe, fog or CMY (which would block the light)
@@ -3145,6 +3149,8 @@ impl Default for UiPrefs {
             stage_view: true,
             example_hint_closed: false,
             skin: crate::skin::Skin::Rack,
+            expert: false,
+            wizard_done: false,
         }
     }
 }
@@ -3165,6 +3171,8 @@ pub fn read_ui_prefs(dir: &Path) -> UiPrefs {
     let Ok(text) = text else {
         return p;
     };
+    // an existing install: the assistant doesn't pop up by itself (it can be started any time)
+    p.wizard_done = true;
     for (_, line) in clean_lines(&text) {
         let Some((k, v)) = line.split_once('=') else { continue };
         let v = v.trim().trim_end_matches('%').trim().to_lowercase();
@@ -3202,6 +3210,8 @@ pub fn read_ui_prefs(dir: &Path) -> UiPrefs {
             // (Tinotronix) is an option since 1.2.0, so everybody starts with the plain view once
             "monitor_look" => p.phosphor = v.as_str() == "phosphor",
             "example_hint" => p.example_hint_closed = v.as_str() == "closed",
+            "mode" | "modus" => p.expert = matches!(v.as_str(), "expert" | "experte" | "profi"),
+            "assistant" | "assistent" => p.wizard_done = v.as_str() != "open",
             "skin" => p.skin = crate::skin::Skin::from_key(&v),
             "stage_view" | "buehnenansicht" => p.stage_view = !matches!(v.as_str(), "list" | "liste"),
             "intensity" => {
@@ -3301,7 +3311,11 @@ pub fn write_ui_prefs(dir: &Path, p: &UiPrefs) -> Result<(), String> {
          # card about the example patch: shown / closed\n\
          example_hint = {}\n\
          # look: rack or classic\n\
-         skin = {}\n",
+         skin = {}\n\
+         # mode: simple (beginner) or expert (every option)\n\
+         mode = {}\n\
+         # setup assistant: done / open\n\
+         assistant = {}\n",
         p.scale * 100.0,
         if p.bpm { "bpm" } else { "hz" },
         if p.english { "en" } else { "de" },
@@ -3348,6 +3362,8 @@ pub fn write_ui_prefs(dir: &Path, p: &UiPrefs) -> Result<(), String> {
         if p.stage_view { "stage" } else { "list" },
         if p.example_hint_closed { "closed" } else { "shown" },
         p.skin.key(),
+        if p.expert { "expert" } else { "simple" },
+        if p.wizard_done { "done" } else { "open" },
     );
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     fs::write(dir.join("ui.txt"), text).map_err(|e| e.to_string())
