@@ -153,11 +153,10 @@ Biggest levers first:
       start in Simple. Simple hides sACN priority, refresh rate,
       changes only, per-channel priority, HEX values, lock, DMX in, OSC … ("Allow external
       input" stays as a separate functional switch in Inputs)
-- [ ] Tabs in setup order and fewer: Patch · Live · Fixtures · Inputs · Settings; the network
+- [ ] Tabs: Live · Patch · Fixtures · Inputs · Settings (Live stays left); the network
       monitor as a tool key ("Check network") instead of its own tab
-- [ ] One word list for the UI: keep stage words musicians know (Blackout, Patch, Fixture, Strobe),
-      say the rest in plain words (Override → "Fader holds", Lock → "Fader locked",
-      rest value → "value when no note plays", universe explained once in the help)
+- [ ] Words: technical terms may stay (English UI keeps them – rewording doesn't always help);
+      German may be simplified. Every technical term gets its explanation in the "?" help mode
 - [ ] Hints: fewer always-visible grey help lines, more behind the "?" help mode; the "?" gets
       a first-start pointer so people find it. Nothing important only in a hover
 - [ ] One primary action per screen (amber key), everything else plain
