@@ -35,6 +35,9 @@ LicenseFile=LICENSE
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
+; installed files get the install time, not the build time – so Explorer shows what's new
+TouchDate=current
+TouchTime=current
 ; a DAW that has the plugin loaded keeps the file locked – ask to close it
 CloseApplications=yes
 RestartApplications=no
@@ -66,8 +69,8 @@ Name: "vst3"; Description: "{cm:CompVst3}"; Types: full custom
 Name: "{commoncf64}\VST3\MIDI2DMX.vst3"; Attribs: system; Components: vst3
 
 [Files]
-Source: "target\bundled\MIDI2DMX.clap"; DestDir: "{commoncf64}\CLAP"; Components: clap; Flags: ignoreversion
-Source: "target\bundled\MIDI2DMX.vst3\*"; DestDir: "{commoncf64}\VST3\MIDI2DMX.vst3"; Components: vst3; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "target\bundled\MIDI2DMX.clap"; DestDir: "{commoncf64}\CLAP"; Components: clap; Flags: ignoreversion touch
+Source: "target\bundled\MIDI2DMX.vst3\*"; DestDir: "{commoncf64}\VST3\MIDI2DMX.vst3"; Components: vst3; Flags: ignoreversion recursesubdirs createallsubdirs touch
 Source: "assets\installer\PlugIn.ico"; DestDir: "{commoncf64}\VST3\MIDI2DMX.vst3"; Components: vst3; Attribs: hidden system; Flags: ignoreversion
 Source: "installer\windows\desktop.ini"; DestDir: "{commoncf64}\VST3\MIDI2DMX.vst3"; Components: vst3; Attribs: hidden system; Flags: ignoreversion
 Source: "assets\installer\PlugIn.ico"; DestDir: "{app}"; Flags: ignoreversion
