@@ -82,7 +82,7 @@
       install anything by itself. Option to switch the check off (no network calls).
 - [x] **Beta channel** (*Settings → About*: “Also offer beta versions”): off = only normal
       releases count, on = pre-releases too. Stored in `ui.txt` (`updates = off|stable|beta`). Done in 1.2.0-beta.2.
-- [ ] **Windows installer** (Inno Setup, built in CI next to the ZIP): choose CLAP and/or
+- [x] **Windows installer** (Inno Setup, built in CI next to the ZIP): choose CLAP and/or
       VST3, installs to `%COMMONPROGRAMFILES%\CLAP` / `\VST3` (admin) or the user folder,
       adds an uninstaller, leaves the config folder (`Documents\DMX-Bridge`) alone. The ZIP
       stays. Unsigned at first → SmartScreen warning; code signing costs money per year.
@@ -96,7 +96,7 @@
         generic templates; a `version.txt` in the config folder says what was migrated;
       - the same migration also runs inside the plugin on first start (for ZIP users), the
         installer only triggers it early – one code path, no surprises.
-- [ ] **macOS installer** (`.pkg`) together with the next full release – without an Apple
+- [x] **macOS installer** (`.pkg`) together with the next full release – without an Apple
       developer account ($99/year, notarization) Gatekeeper still warns.
 
 ## Art-Net Monitor scope (1.2.0)
@@ -219,7 +219,7 @@ Tabs:
 Features
 - [ ] RDM (discovery, addressing, sensors)
 - [x] Installers for Windows, macOS and Linux (rc.2; signing later)
-- [ ] Header rework "rack unit" (labels column, Blackout/Output as keys, universe plaques,
+- [x] Header rework "rack unit" (labels column, Blackout/Output as keys, universe plaques,
       MIDI window, tools cluster) – everything top-aligned, the patch line ends level with
       the "ART-NET · sACN …" line under the logo
 - [x] Network monitor: *Mark overlaps* on by default
@@ -245,9 +245,7 @@ Features
     "slot_001 …" so saved automation survives. In the patch: per channel "MIDI" or "Automation
     slot n"; the slot takes the channel's name ("Warp M · Pan") or a custom name. Prototype
     first: can nih-plug build the list at load from the config, do names update without reload?
-  - **OSC input** from other devices/apps (TouchOSC, QLC+ OSC out, consoles)
-  - **Art-Net/sACN input** as a source (record a desk into REAPER, take over a QLC+ show)
-  - rule when several inputs drive one channel: latest wins (default), HTP as option
+  - ~~OSC input~~, ~~Art-Net/sACN input~~, ~~merge rule~~ – done in rc.2/rc.3
 
 - [ ] **Host compatibility Cubase, Ableton Live, Logic Pro** (besides REAPER)
   - Logic: needs an **Audio Unit (AUv2)** – build it from our CLAP with clap-wrapper-rs
@@ -261,19 +259,19 @@ Features
   - macOS: first network access triggers "Allow … to find devices on the local network" for the
     host app – mention in README/installer
   - per-host quick start in the README (track type, routing, where the plugin shows up)
-- [ ] Windows: the VST3 is a folder by spec (bundle) – the installer gives it the plugin icon
+- [x] Windows: the VST3 is a folder by spec (bundle) – the installer gives it the plugin icon
       (desktop.ini + assets/installer/PlugIn.ico – the MIDI socket – at the bundle root, folder attribute +s) so it looks like one
       plugin in Explorer; a ZIP can't carry that attribute. macOS already shows one item.
 
 Look (small)
-- [ ] Settings → MIDI channel → universe/block: rows aligned (DMX range and × key sit lower than
+- [x] Settings → MIDI channel → universe/block: rows aligned (DMX range and × key sit lower than
       the rest), × keys as small as elsewhere
-- [ ] Fixture editor ranges: label fields wider (the room is there), drop-downs as wide as the
+- [x] Fixture editor ranges: label fields wider (the room is there), drop-downs as wide as the
       widest entry
-- [ ] Patch / My Fixtures: the ▸ expand arrows sit too far right and get cut by the table –
+- [x] Patch / My Fixtures: the ▸ expand arrows sit too far right and get cut by the table –
       move them left
-- [ ] Scrollbar overlaps the right edge of the panels – a few pixels inset
-- [ ] Expanded patch row: MIDI channel / note columns show in monospace – same font as the rest
+- [x] Scrollbar overlaps the right edge of the panels – a few pixels inset
+- [x] Expanded patch row: MIDI channel / note columns show in monospace – same font as the rest
 
 ## Ideas / to discuss
 
