@@ -13,10 +13,19 @@ printf 'The embedded fixture library comes from QLC+ (https://www.qlcplus.org, M
 # licences of all Rust crates in the build (MIT/Apache/BSD want their text next to the binary)
 PY=python3; command -v python3 >/dev/null || PY=python
 $PY tools/third_party_licenses.py "$L/THIRD-PARTY-LICENSES.txt" "$@"
+# Linux: a small install script next to the plugins
+if [ "$(uname -s)" = "Linux" ]; then
+  cp installer/linux/install.sh "$B/install.sh"
+  chmod +x "$B/install.sh"
+fi
 cat > "$B/README.txt" <<'TXT'
 MIDI2DMX by Der-Tino – https://github.com/Der-Tino/MIDI_2_DMX
 
-Install: copy MIDI2DMX.clap and/or MIDI2DMX.vst3 into your plugin folder
+Easiest: the installer from the release page (Windows: MIDI2DMX-windows-setup.exe,
+macOS: MIDI2DMX-macos.pkg). Linux: run ./install.sh in this folder.
+Einfachster Weg: der Installer von der Release-Seite. Linux: ./install.sh in diesem Ordner.
+
+Install by hand: copy MIDI2DMX.clap and/or MIDI2DMX.vst3 into your plugin folder
   Windows: C:\Program Files\Common Files\CLAP  and  ...\Common Files\VST3
   macOS:   /Library/Audio/Plug-Ins/CLAP  and  /Library/Audio/Plug-Ins/VST3
   Linux:   ~/.clap  and  ~/.vst3

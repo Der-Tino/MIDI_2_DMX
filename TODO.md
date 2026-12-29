@@ -144,12 +144,12 @@ Help
 
 Features
 - [ ] RDM (discovery, addressing, sensors)
-- [ ] Installers for Windows, macOS and Linux
+- [x] Installers for Windows, macOS and Linux (rc.2; signing later)
 - [ ] Header rework "rack unit" (labels column, Blackout/Output as keys, universe plaques,
       MIDI window, tools cluster) – everything top-aligned, the patch line ends level with
       the "ART-NET · sACN …" line under the logo
-- [ ] Network monitor: *Mark overlaps* on by default
-- [ ] Live: clear status when something overrides MIDI
+- [x] Network monitor: *Mark overlaps* on by default
+- [x] Live: clear status when something overrides MIDI
   - **OVERRIDE** (a fader was moved, MIDI takes over again on the next note): yellow lamp +
     "Override active (n channels)" in the header and the folded bar, click = jump to it,
     a key "Reset faders" right there

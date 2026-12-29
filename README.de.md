@@ -35,6 +35,24 @@ Bühne erprobt. Rückmeldungen aus anderen DAWs – ob es läuft oder nicht – 
 
 ## Installation
 
+### Der einfache Weg: Installer
+
+Auf der [**Releases-Seite**](https://github.com/Der-Tino/MIDI_2_DMX/releases/latest) unter *Assets*:
+
+| System | Datei | Was er macht |
+|---|---|---|
+| Windows | `MIDI2DMX-windows-setup.exe` | CLAP und/oder VST3 nach *Gemeinsame Dateien*, VST3-Ordner mit Plugin-Symbol, Deinstallieren unter *Apps* |
+| macOS | `MIDI2DMX-macos.pkg` | CLAP und VST3 nach `/Library/Audio/Plug-Ins` (unter *Anpassen* abwählbar) – kein `xattr` nötig |
+| Linux | `MIDI2DMX-linux.zip` → `./install.sh` | nach `~/.clap` und `~/.vst3` (`sudo ./install.sh --system` für alle Benutzer, `--uninstall` zum Entfernen) |
+
+Die Installer sind noch **nicht signiert** (das kostet jedes Jahr Geld). Deshalb fragt das System beim
+ersten Start einmal nach: Windows zeigt *„Der Computer wurde durch Windows geschützt“* → **Weitere
+Informationen → Trotzdem ausführen**. macOS meldet, dass es das Paket nicht prüfen kann →
+**Systemeinstellungen → Datenschutz & Sicherheit → Trotzdem öffnen**. Deine Patches in
+`Dokumente/Der-Tino/MIDI2DMX` bleiben beim Installieren und Deinstallieren unberührt.
+
+### Von Hand (portable ZIP)
+
 **1. Herunterladen:** Auf der
 [**Releases-Seite**](https://github.com/Der-Tino/MIDI_2_DMX/releases/latest)
 unter *Assets* die ZIP für dein System laden: `MIDI2DMX-windows.zip`,

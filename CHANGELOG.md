@@ -10,6 +10,10 @@ Only what changed for users – beta-to-beta back-and-forth is left out.
 - **COM ports:** ports without an FTDI chip are marked ⚠ with a warning – a wrong port sends DMX
   to another device.
 - README: what the plugin does and doesn't do on your computer, and the network/COM port caveats.
+- **Installers:** `MIDI2DMX-windows-setup.exe` (CLAP/VST3 to choose, VST3 folder with the plugin
+  icon, uninstaller) and `MIDI2DMX-macos.pkg` (into /Library/Audio/Plug-Ins, no xattr step). The
+  Linux ZIP has an `install.sh`. Not signed yet – the first start asks once. The ZIPs stay as the
+  portable version.
 - **Override / lock status** in the header and the folded bar: a yellow lamp with "Override active
   (n ch)"; a LOCK (holds even against MIDI) makes it blink slowly. Click goes to Live, the reset keys
   sit right next to it.

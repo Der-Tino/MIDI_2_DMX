@@ -35,6 +35,23 @@ Reports from other DAWs – working or not – are very welcome as a GitHub issu
 
 ## Installation
 
+### The easy way: installer
+
+From the [**Releases page**](https://github.com/Der-Tino/MIDI_2_DMX/releases/latest) (under *Assets*):
+
+| System | File | What it does |
+|---|---|---|
+| Windows | `MIDI2DMX-windows-setup.exe` | CLAP and/or VST3 into *Common Files*, VST3 folder with the plugin icon, uninstall under *Apps* |
+| macOS | `MIDI2DMX-macos.pkg` | CLAP and VST3 into `/Library/Audio/Plug-Ins` (*Customize* lets you untick one) – no `xattr` step needed |
+| Linux | `MIDI2DMX-linux.zip` → `./install.sh` | into `~/.clap` and `~/.vst3` (`sudo ./install.sh --system` for all users, `--uninstall` to remove) |
+
+The installers are **not signed** yet (that costs money every year). So the first start asks once:
+Windows shows *"Windows protected your PC"* → **More info → Run anyway**. macOS says it can't check the
+package → **System Settings → Privacy & Security → Open Anyway**. Your patches in
+`Documents/Der-Tino/MIDI2DMX` are never touched by installing or uninstalling.
+
+### By hand (portable ZIP)
+
 **1. Download** the ZIP for your system from the
 [**Releases page**](https://github.com/Der-Tino/MIDI_2_DMX/releases/latest)
 (under *Assets*: `MIDI2DMX-windows.zip`, `MIDI2DMX-macos-universal.zip` or
