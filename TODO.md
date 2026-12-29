@@ -144,7 +144,7 @@ Help
 
 Features
 - [ ] RDM (discovery, addressing, sensors)
-- [ ] Installers for Windows, macOS and Linux (remove old "DMX Bridge" bundles on install)
+- [ ] Installers for Windows, macOS and Linux
 - [ ] Header rework "rack unit" (labels column, Blackout/Output as keys, universe plaques,
       MIDI window, tools cluster) – everything top-aligned, the patch line ends level with
       the "ART-NET · sACN …" line under the logo
