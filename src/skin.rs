@@ -39,6 +39,9 @@ pub fn apply(ctx: &egui::Context) {
     // later switch of the system theme brings egui's blue default back
     ctx.options_mut(|o| o.theme_preference = egui::ThemePreference::Dark);
     ctx.all_styles_mut(|style| {
+        // solid scroll bars beside the content (egui's floating ones lie over panel edges)
+        style.spacing.scroll = egui::style::ScrollStyle::solid();
+        style.spacing.scroll.bar_inner_margin = 6.0;
         let mut v = egui::Visuals::dark();
         // readable on a dark stage: brighter normal text
         v.widgets.noninteractive.fg_stroke.color = Color32::from_gray(185);
@@ -383,7 +386,10 @@ impl Key {
 
 impl egui::Widget for Key {
     fn ui(self, ui: &mut egui::Ui) -> egui::Response {
-        let pad = if self.small {
+        let pad = if !self.frame {
+            // a bare sign (▸, ×): no key around it, so no room for one either
+            egui::vec2(2.0, 1.0)
+        } else if self.small {
             egui::vec2(10.0, 4.0)
         } else if self.chunky {
             egui::vec2(14.0, 4.0)
@@ -401,7 +407,9 @@ impl egui::Widget for Key {
         if self.min_size.y > 0.0 {
             size.y = self.min_size.y.max(galley.size().y);
         }
-        size.x = size.x.max(size.y * 1.4);
+        if self.frame {
+            size.x = size.x.max(size.y * 1.4);
+        }
         let size = size.max(self.min_size);
         let (rect, resp) = ui.allocate_exact_size(size, egui::Sense::click());
         if ui.is_rect_visible(rect) {

@@ -451,6 +451,21 @@ impl Shared {
         (o, l)
     }
 
+    /// (overridden but not locked, locked) channel counts on active buffers – for the status lamp
+    pub fn override_counts(&self) -> (usize, usize) {
+        let (mut o, mut l) = (0, 0);
+        for b in (0..MAX_BUFS).filter(|&b| self.buf_active[b].load(Relaxed)) {
+            for a in 0..DMX_SIZE {
+                if self.ovr_lock[b][a].load(Relaxed) {
+                    l += 1;
+                } else if self.ovr[b][a].load(Relaxed) != TEST_NONE {
+                    o += 1;
+                }
+            }
+        }
+        (o, l)
+    }
+
     /// Sender thread: a group note arrived → unlocked overrides on linked slots end
     pub fn clear_group_overrides(&self) {
         if !self.group_touched.swap(false, Relaxed) {

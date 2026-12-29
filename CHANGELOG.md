@@ -10,6 +10,15 @@ Only what changed for users – beta-to-beta back-and-forth is left out.
 - **COM ports:** ports without an FTDI chip are marked ⚠ with a warning – a wrong port sends DMX
   to another device.
 - README: what the plugin does and doesn't do on your computer, and the network/COM port caveats.
+- **Override / lock status** in the header and the folded bar: a yellow lamp with "Override active
+  (n ch)"; a LOCK (holds even against MIDI) makes it blink slowly. Click goes to Live, the reset keys
+  sit right next to it.
+- **Header like a rack unit:** a label column (MASTER, OUT, PATCH), Blackout and Output as keys that
+  light up red/green, the active universes as small plaques, the last MIDI event in a little window.
+- Network monitor: *Mark overlaps* is on from the start.
+- Small fixes: MIDI channel table rows aligned with small × keys, wider range labels and effect
+  drop-downs in the fixture editor, ▸ arrows no longer cut off, scroll bars beside the content
+  instead of over it, custom notes table without monospace.
 
 ## 1.3.0 (2026-12-28)
 

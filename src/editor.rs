@@ -304,6 +304,8 @@ pub fn create(params: Arc<BridgeParams>, shared: Arc<Shared>) -> Option<Box<dyn 
                 st.initialized = true;
                 // the scope starts at 4 channels per division: you see at once what the trace does
                 st.mon_zoom = 4;
+                // overlaps are always worth knowing: marked from the start
+                st.mon_mark_overlap = true;
             }
             // the look is a property of the egui context, and the host makes a new context each
             // time the window opens – so remember "applied" in the context, not in our state
@@ -772,6 +774,31 @@ fn master_value(shared: &Shared) -> f32 {
 
 /// A switch that acts at once through `shared` and also sets the host parameter (for saving
 /// and automation) – works even while the host isn't applying parameter changes
+/// The fixed label column of the header rack: small grey capitals, always the same width, so
+/// the three rows start in one line like the strips of a rack unit
+fn rack_label(ui: &mut egui::Ui, text: &str, col: Option<Color32>) -> egui::Response {
+    let galley = ui.fonts(|f| {
+        f.layout_no_wrap(text.to_uppercase(), egui::FontId::proportional(11.5), col.unwrap_or(Color32::from_gray(150)))
+    });
+    let (r, resp) = ui.allocate_exact_size(egui::vec2(60.0, ui.spacing().interact_size.y), egui::Sense::hover());
+    ui.painter().galley(egui::pos2(r.left(), r.center().y - galley.size().y / 2.0), galley, Color32::WHITE);
+    resp
+}
+
+/// A switch as a key that lights up in its own colour when on (Blackout red, Output green)
+fn live_key(ui: &mut egui::Ui, setter: &ParamSetter, p: &BoolParam, live: &std::sync::atomic::AtomicBool, label: &str, on_col: Color32) {
+    let mut v = live.load(Relaxed);
+    let key = if v { skin::Key::new(RichText::new(label)).fill(on_col) } else { skin::Key::new(label) };
+    if ui.add(key.small()).clicked() {
+        v = !v;
+        live.store(v, Relaxed);
+        setter.begin_set_parameter(p);
+        setter.set_parameter(p, v);
+        setter.end_set_parameter(p);
+    }
+}
+
+#[allow(dead_code)]
 fn live_toggle(ui: &mut egui::Ui, setter: &ParamSetter, p: &BoolParam, live: &std::sync::atomic::AtomicBool, label: &str) {
     let mut v = live.load(Relaxed);
     if ui.checkbox(&mut v, label).changed() {
@@ -1069,10 +1096,7 @@ fn header_rows(
             } else {
                 None
             };
-            let lbl = match tint {
-                Some(c) => ui.label(RichText::new("Master").strong().color(c)),
-                None => ui.label("Master"),
-            };
+            let lbl = rack_label(ui, "Master", tint);
             helped(lbl, "Gesamthelligkeit aller Dimmer-Kanäle. Gelb: nicht 100 %, rot: 0 %.", "Overall level of all dimmer channels. Yellow: not 100 %, red: 0 %.");
             let changed = master_fader(ui, &mut m, tint, fader_w);
             if changed {
@@ -1081,13 +1105,8 @@ fn header_rows(
                 setter.set_parameter(&params.master, m);
                 setter.end_set_parameter(&params.master);
             }
-            ui.scope(|ui| {
-                if shared.blackout_on.load(Relaxed) {
-                    tint_widgets(ui, RED);
-                }
-                live_toggle(ui, setter, &params.blackout, &shared.blackout_on, "Blackout");
-            });
-            live_toggle(ui, setter, &params.output_enabled, &shared.out_on, t("Ausgabe", "Output"));
+            live_key(ui, setter, &params.blackout, &shared.blackout_on, "Blackout", Color32::from_rgb(0xB8, 0x2A, 0x24));
+            live_key(ui, setter, &params.output_enabled, &shared.out_on, t("Ausgabe", "Output"), Color32::from_rgb(0x2E, 0x7D, 0x46));
             // short notice right next to the switch – no extra header line
             if shared.bypassed.load(Relaxed) {
                 ui.colored_label(RED, t("✖ BYPASS – Licht aus, nichts wird gesendet", "✖ BYPASS – light off, nothing is sent"));
@@ -1118,14 +1137,19 @@ fn header_rows(
     let errors = shared.send_errors.load(Relaxed);
     output_status_line(ui, show, shared, st, &target);
     ui.horizontal_wrapped(|ui| {
+        rack_label(ui, "Patch", None);
         if let Some(s) = show {
-            patch_label(ui, &s.patch_name);
-            ui.label("·");
+            patch_label(ui, &s.patch_name, false);
         }
-        ui.label(tf!("Universen aktiv [{}]", "Active universes [{}]", unis.join(", ")));
-        ui.label("·");
+        // the active universes as small amber plaques
+        for u in &unis {
+            ui.add(skin::Key::new(RichText::new(format!("U{u}")).monospace().small()).lcd(skin::AMBER))
+                .on_hover_text(tf!("Universum {u} wird gesendet", "Universe {u} is being sent"));
+        }
+        ui.add_space(6.0);
+        // MIDI: lamp and the last event in a little window
         midi_lamp(ui, shared, st);
-        ui.label(RichText::new(last_midi_text(shared, show, st.prefs.notes)).monospace().small());
+        ui.add(skin::Key::new(RichText::new(last_midi_text(shared, show, st.prefs.notes)).monospace().small()).lcd(Color32::from_gray(200)));
         if errors > 0 {
             ui.label("·");
             ui.colored_label(RED, tf!("{errors} Sendefehler", "{errors} send errors"));
@@ -1138,6 +1162,7 @@ fn header_rows(
             }
         }
         live_alerts(ui, shared);
+        override_status(ui, shared, st);
         if let Some(e) = shared.net_error.lock().ok().and_then(|g| g.clone()) {
             ui.label("·");
             ui.colored_label(RED, tf!("Netzwerk: {e}", "Network: {e}"));
@@ -1203,14 +1228,14 @@ fn top_right_controls(ui: &mut egui::Ui, params: &BridgeParams, shared: &Shared,
         save_prefs(params, st);
     }
 
-    ui.add_space(8.0);
+    ui.add_space(4.0);
     ui.menu_button(RichText::new("♥").color(YELLOW), |ui| {
         donate_buttons(ui);
     })
     .response
     .on_hover_text(t("Projekt unterstützen", "Support the project"));
 
-    ui.add_space(8.0);
+    ui.add_space(4.0);
     let mut english = st.prefs.english;
     skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("lang")
         .selected_text(if english { "EN" } else { "DE" })
@@ -1227,7 +1252,7 @@ fn top_right_controls(ui: &mut egui::Ui, params: &BridgeParams, shared: &Shared,
         shared.reload_request.store(true, Relaxed);
     }
 
-    ui.add_space(8.0);
+    ui.add_space(4.0);
     ui.label(t("Größe", "Size"));
     let mut scale = st.prefs.scale;
     skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("scale")
@@ -1432,6 +1457,45 @@ fn example_card(ui: &mut egui::Ui, show: &Show, st: &mut UiState) {
 
 /// Things that must be seen during a show: config not readable (old show keeps running),
 /// sender restarted after a crash
+/// Override / lock status: a lamp and a few words wherever the header is, folded or not.
+/// OVERRIDE (a fader holds until MIDI comes again) glows yellow; LOCK (a fader holds even
+/// against MIDI – the dangerous one live) blinks slowly, about once a second, never faster.
+fn override_status(ui: &mut egui::Ui, shared: &Shared, st: &mut UiState) {
+    let (ovr, lock) = shared.override_counts();
+    if ovr == 0 && lock == 0 {
+        return;
+    }
+    let time = ui.input(|i| i.time);
+    let (r, _) = ui.allocate_exact_size(egui::vec2(14.0, 14.0), egui::Sense::hover());
+    let lit = if lock > 0 { 0.35 + 0.65 * (0.5 + 0.5 * (time * std::f64::consts::TAU).cos()) as f32 } else { 1.0 };
+    ui.painter().circle_filled(r.center(), 6.0, YELLOW.gamma_multiply(lit));
+    ui.painter().circle_stroke(r.center(), 6.0, egui::Stroke::new(1.0_f32, Color32::from_black_alpha(140)));
+    let text = if lock > 0 {
+        let mut s = tf!("LOCK aktiv ({lock} K.) – MIDI wird dort ignoriert", "LOCK active ({lock} ch) – MIDI is ignored there");
+        if ovr > 0 {
+            s += &tf!(" · Override {ovr}", " · override {ovr}");
+        }
+        s
+    } else {
+        tf!("Override aktiv ({ovr} K.)", "Override active ({ovr} ch)")
+    };
+    let resp = ui
+        .add(egui::Label::new(RichText::new(text).color(YELLOW).strong()).sense(egui::Sense::click()))
+        .on_hover_text(t(
+            "Fader stehen über MIDI. Override endet beim nächsten MIDI-Event auf dem Kanal, LOCK nicht. Klick: zum Live-Tab.",
+            "Faders sit over MIDI. An override ends with the next MIDI event on the channel, a LOCK doesn't. Click: go to the Live tab.",
+        ));
+    if resp.clicked() {
+        st.tab = Tab::Live;
+    }
+    if ovr > 0 && ui.add(skin::Key::new(t("Fader zurück", "Reset faders")).small()).clicked() {
+        shared.reset_overrides(false);
+    }
+    if lock > 0 && ui.add(skin::Key::new(t("+ Locks", "+ locks")).small()).on_hover_text(t("Auch gesperrte Fader zurücksetzen", "Reset locked faders too")).clicked() {
+        shared.reset_overrides(true);
+    }
+}
+
 fn live_alerts(ui: &mut egui::Ui, shared: &Shared) {
     if shared.stale_config.load(Relaxed) {
         ui.colored_label(RED, t("Konfig nicht lesbar – letzte Show läuft weiter", "Config not readable – last show keeps running"))
@@ -1464,6 +1528,7 @@ fn compact_bar(ui: &mut egui::Ui, params: &BridgeParams, shared: &Shared, show: 
         ui.add_space(12.0);
         // the patch name only in the full header: folded, the bar stays short
         live_alerts(ui, shared);
+        override_status(ui, shared, st);
         if show.is_some_and(|s| s.error_count() > 0) {
             ui.colored_label(RED, "⚠");
         }
@@ -1589,7 +1654,7 @@ fn output_status_line(
         (GREEN, t("✔ Sendet", "✔ Sending").to_string())
     };
     ui.horizontal_wrapped(|ui| {
-        ui.label(RichText::new(t("Ausgabe:", "Output:")).strong());
+        rack_label(ui, "Out", None);
         // a little LCD window: the state colour lights the digits (green = sending)
         let pill = skin::Key::new(RichText::new(text).monospace()).lcd(col);
         let r = ui.add(pill).on_hover_ui(|ui| {
@@ -4840,7 +4905,7 @@ fn fader_block(
                                 }
                                 if st.test_set.contains_key(&(i, c))
                                     && ui
-                                        .add(skin::Key::new(RichText::new("×").size(19.0)).small())
+                                        .add(skin::Key::new(RichText::new("×").size(16.0)).small().min_size(egui::vec2(28.0, 22.0)))
                                         .on_hover_text(t("Testwert entfernen", "Remove the test value"))
                                         .clicked()
                                 {
@@ -5172,12 +5237,13 @@ fn patch_display_name(name: &str) -> String {
 
 /// "Patch: name" for the header – just the name, no file ending. A name that carries another
 /// ending (an old .txt …) shows in yellow with a hint: it is not a .dmxpatch yet.
-fn patch_label(ui: &mut egui::Ui, name: &str) {
+fn patch_label(ui: &mut egui::Ui, name: &str, prefix: bool) {
     let ext = std::path::Path::new(name).extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase());
     // only real file endings count – a name like "Tour.v2" is just a name
     let odd = ext.as_deref().is_some_and(|e| ["txt", "patch", "qxw", "csv", "json", "xml", "ini", "cfg"].contains(&e));
     let shown = if odd { std::path::Path::new(name).file_stem().and_then(|s| s.to_str()).unwrap_or(name).to_string() } else { patch_display_name(name) };
-    let r = ui.label(RichText::new(tf!("Patch: {}", "Patch: {}", shown)).strong().color(if odd { YELLOW } else { ui.visuals().strong_text_color() }));
+    let txt = if prefix { tf!("Patch: {}", "Patch: {}", shown) } else { shown.clone() };
+    let r = ui.label(RichText::new(txt).strong().color(if odd { YELLOW } else { ui.visuals().strong_text_color() }));
     if odd {
         r.on_hover_text(tf!(
             "Achtung: „{}“ ist noch kein .{} – im Patch-Tab neu speichern, dann passt es.",
@@ -5619,7 +5685,7 @@ fn channel_matrix(ui: &mut egui::Ui, show: &Show, e: &mut PatchEntry, fmt: NoteF
                     } else {
                         let m = own.or(def);
                         let col = |txt: String| {
-                            let r = RichText::new(txt).monospace();
+                            let r = RichText::new(txt);
                             if own.is_some() {
                                 r.color(YELLOW).strong()
                             } else {
@@ -6146,7 +6212,7 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
             ui.horizontal(|ui| {
                 ui.label(tf!("„{}“ entfernt.", "“{}” removed.", e.name));
                 undo |= ui.add(skin::Key::new(t("Rückgängig", "Undo"))).on_hover_text(t("Strg+Z", "Ctrl+Z")).clicked();
-                if ui.add(skin::Key::new(RichText::new("×").size(19.0)).small()).clicked() {
+                if ui.add(skin::Key::new(RichText::new("×").size(16.0)).small().min_size(egui::vec2(28.0, 22.0))).clicked() {
                     st.patch_removed = None;
                 }
             });
@@ -7424,7 +7490,14 @@ fn caps_editor(ui: &mut egui::Ui, ch: &mut FixtureChannel, bpm: bool) {
                 });
             });
             let mut idx = effect_index(&cap.effect);
+            // every effect drop-down as wide as the longest effect name: the column stays straight
+            let eff_w = names
+                .iter()
+                .map(|n| ui.fonts(|f| f.layout_no_wrap(n.to_string(), egui::TextStyle::Button.resolve(ui.style()), Color32::WHITE).size().x))
+                .fold(0.0, f32::max)
+                + 28.0;
             skin::keyed(ui, |ui| egui::ComboBox::from_id_salt(("eff", k))
+                .width(eff_w)
                 .selected_text(names[idx])
                 .show_ui(ui, |ui| {
                     for (i, name) in names.iter().enumerate() {
@@ -7456,10 +7529,10 @@ fn caps_editor(ui: &mut egui::Ui, ch: &mut FixtureChannel, bpm: bool) {
                     _ => {}
                 });
             });
-            ui.add(
-                egui::TextEdit::singleline(&mut cap.label)
-                    .hint_text(t("Bezeichnung", "Label"))
-                    .desired_width(170.0),
+            // the label gets real room (a grid cell would squeeze a plain text field)
+            ui.add_sized(
+                [240.0, ui.spacing().interact_size.y],
+                egui::TextEdit::singleline(&mut cap.label).hint_text(t("Bezeichnung", "Label")),
             );
             if ui.add(skin::Key::new(t("Entfernen", "Remove"))).clicked() {
                 remove = Some(k);
@@ -8317,7 +8390,7 @@ fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &
                             }));
                         ui.label(format!("{}–{}", m.first_slot() + 1, m.first_slot() + BLOCK_SIZE));
                     }
-                    if ui.add(skin::Key::new(RichText::new("×").size(19.0)).small()).on_hover_text(t("Zuordnung entfernen", "Remove mapping")).clicked() {
+                    if ui.add(skin::Key::new(RichText::new("×").size(16.0)).small().min_size(egui::vec2(28.0, 22.0))).on_hover_text(t("Zuordnung entfernen", "Remove mapping")).clicked() {
                         remove = Some(ch);
                     }
                     ui.end_row();
