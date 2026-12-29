@@ -145,6 +145,10 @@ Help
 Inputs tab – order and look:
 - [ ] Order: 1. role (Main Instance / Audio Trigger Instance) right in the section head, no extra
       "Role" line · 2. MIDI channels · 3. routing (sources → targets) · 4. input devices · 5. DMX in
+- [ ] Main instance: switch "Allow external input" (off by default). Off: only role, MIDI channels,
+      trigger instances + routing and tempo are shown. On: input devices (MIDI devices, OSC) and
+      DMX input appear. Off really switches them off (nothing hidden keeps running) – the config
+      lines stay, so switching back on brings everything back
 - [ ] Name field only for a trigger instance
 - [ ] Trigger instance: header reduced (no Master/Out …), all other tabs greyed out (not hidden),
       the view limited to the audio trigger part
