@@ -292,6 +292,11 @@ Look (small)
       steps (hold/fade as note length / poly aftertouch ramps), Show (timeline) → a whole .mid
       with one track per QLC+ track, Collection → several at once. EFX / RGB Matrix only rendered
       (sampled) or later. Limits: 7-bit velocity, only channels that have a note, 16-bit channels.
+      Market check (2026-12-30): the common setup is REAPER → loopMIDI → QLC+, with scenes/chasers
+      programmed in QLC+ and triggered by notes from the DAW. No tool converts QLC+ functions to
+      MIDI or into a DAW plugin. Best path: import functions as plugin scenes/chasers that keep
+      the SAME trigger notes the QLC+ Virtual Console used (read from the .qxw) → existing DAW
+      projects keep working without QLC+ and loopMIDI. Baking to MIDI clips second (for Shows).
 - [ ] **What grandMA2 can that we can't** (to discuss): cues with fade/delay times, presets/
       palettes, effects engine (waves with phase over a group), programmer/selection, executors,
       MIDI Show Control, timecode (we have the DAW timeline instead). Candidates to win those
