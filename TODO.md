@@ -286,5 +286,16 @@ Look (small)
 
 ## Ideas / to discuss
 
+- [ ] **QLC+ import of functions** (to discuss, market analysis first): today only fixtures/patch/
+      outputs come over. Idea: turn QLC+ functions into MIDI the DAW plays –
+      Scene → one chord (note per channel, velocity = value), Chaser/Sequence → a MIDI clip of
+      steps (hold/fade as note length / poly aftertouch ramps), Show (timeline) → a whole .mid
+      with one track per QLC+ track, Collection → several at once. EFX / RGB Matrix only rendered
+      (sampled) or later. Limits: 7-bit velocity, only channels that have a note, 16-bit channels.
+- [ ] **What grandMA2 can that we can't** (to discuss): cues with fade/delay times, presets/
+      palettes, effects engine (waves with phase over a group), programmer/selection, executors,
+      MIDI Show Control, timecode (we have the DAW timeline instead). Candidates to win those
+      people: fade times, scenes/presets recalled by one note, a small effects engine.
+
 - [ ] Easier fades in the timeline (originally: “pitch-shift-like” fades). Today: poly
       aftertouch. Possible: a fade/release time per channel in the fixture file.
