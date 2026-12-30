@@ -1,6 +1,8 @@
 # Concept: functions (scenes, chasers, EFX, RGB matrix …) triggered by notes
 
-Status: draft for discussion (2026-12-30). Nothing of this is built yet.
+Status: agreed direction (2026-12-30), not built yet. Decisions: RGB matrix patterns via an
+embedded JS engine (option A); the functions live as a sub-tab of **Patch**, not as a tab of their
+own; built after automation slots and the note cheat sheet.
 
 ## Idea in one sentence
 
@@ -56,8 +58,8 @@ Same rules as QLC+ and most desks:
 
 ## Editing
 
-New tab **Functions** (QLC+ calls it Function Manager), between Patch and Fixtures. A list on the
-left by type (as in QLC+), the editor on the right.
+A sub-tab **Functions** inside Patch (QLC+ calls it Function Manager). A list on the left by type
+(as in QLC+), the editor on the right.
 
 - **Scene:** pick fixtures / a group, set values with the same faders as in Live – or the quickest
   way: set the look in Live and press **"Save as scene"**.

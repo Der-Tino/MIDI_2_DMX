@@ -303,9 +303,66 @@ pub fn address_plan(title: &str, patch: &str, legend: &str, heads: [&str; 5], li
     p.finish()
 }
 
+/// The note cheat sheet as a PDF: per block a heading, then "what – note" rows; a block that
+/// doesn't fit starts on the next page (if it fits on one page at all)
+pub fn note_sheet(title: &str, patch: &str, blocks: &[(String, Vec<(String, String)>)], footer: &str) -> Vec<u8> {
+    const M: f32 = 40.0;
+    const ROW: f32 = 13.0;
+    const HEAD: f32 = 18.0;
+    let grey = Rgb(0.35, 0.35, 0.35);
+    let width = W - 2.0 * M;
+    let col1 = width * 0.55;
+    let mut p = Pdf::new();
+    p.new_page();
+    p.text(M, M + 18.0, 18.0, true, BLACK, title);
+    p.text(M, M + 36.0, 11.0, false, grey, patch);
+    let mut y = M + 56.0;
+    let mut page = 1;
+    let foot = |p: &mut Pdf, page: usize| {
+        p.text(M, H - 22.0, 7.5, false, grey, &format!("{footer} · {page}"));
+    };
+    for (head, rows) in blocks {
+        let need = HEAD + rows.len() as f32 * ROW + 8.0;
+        // keep a block together when it fits on a page
+        if y + need > H - M && need <= H - 2.0 * M {
+            foot(&mut p, page);
+            p.new_page();
+            page += 1;
+            y = M;
+        }
+        p.rect(M, y, width, HEAD, Some(Rgb(0.9, 0.9, 0.9)), Some(0.5));
+        p.text(M + 4.0, y + 12.5, 10.0, true, BLACK, &fit(head, width - 8.0, 10.0, true));
+        y += HEAD;
+        for (i, (what, note)) in rows.iter().enumerate() {
+            if y + ROW > H - M {
+                foot(&mut p, page);
+                p.new_page();
+                page += 1;
+                y = M;
+            }
+            if i % 2 == 1 {
+                p.rect(M, y, width, ROW, Some(Rgb(0.96, 0.96, 0.96)), None);
+            }
+            p.text(M + 4.0, y + 9.5, 8.5, false, BLACK, &fit(what, col1 - 8.0, 8.5, false));
+            p.text(M + col1, y + 9.5, 8.5, true, BLACK, &fit(note, width - col1 - 4.0, 8.5, true));
+            y += ROW;
+        }
+        y += 8.0;
+    }
+    foot(&mut p, page);
+    p.finish()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn note_sheet_is_a_pdf() {
+        let blocks = vec![("PAR 1 · U0 · Adr. 1".to_string(), vec![("1 · Dimmer".to_string(), "Kanal 1 · 0 (C-1)".to_string())])];
+        let pdf = note_sheet("Noten", "Default", &blocks, "Fuß");
+        assert!(pdf.starts_with(b"%PDF-"));
+    }
 
     #[test]
     fn address_plan_is_a_pdf() {

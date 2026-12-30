@@ -10,6 +10,12 @@ Only what changed for users – beta-to-beta back-and-forth is left out.
 - **COM ports:** ports without an FTDI chip are marked ⚠ with a warning – a wrong port sends DMX
   to another device.
 - README: what the plugin does and doesn't do on your computer, and the network/COM port caveats.
+- **Automation slots (rc.4):** up to 256 plugin parameters the DAW can automate (default 32) –
+  in any DAW, in REAPER also with parameter modulation. Each slot drives a group, a device
+  (brightness) or one channel; it acts once it moves, the latest change wins against notes. Set
+  up under Inputs; names show in the DAW after reloading the plugin.
+- **Note cheat sheet (rc.4):** Patch → "Note cheat sheet …" lists which note drives which channel
+  of every device, plus routing and automation slots – to copy or as a PDF.
 - **For beginners:** setup assistant (where the light goes, which lamps, which note), Simple /
   Expert mode, a "No light?" check that walks the whole chain, *Learn notes* in the patch, "?"
   with a *Terms* list. Tabs: Live · Patch · Fixtures (My Fixtures / Fixture Library) · Inputs ·

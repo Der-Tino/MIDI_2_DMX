@@ -143,11 +143,13 @@ Help
 ## Priority (2026-12-30)
 
 1. **rc.3 feedback** (comes next)
-2. **Automation slots** – see "Input routing" under 1.4. Feasible with our vendored nih-plug:
+2. **Automation slots** – built (rc.4): count in Inputs, each slot drives a group / device /
+   channel, latest change wins. See "Input routing" under 1.4 for the background. Feasible with our vendored nih-plug:
    `Params::param_map()` can be built at load (an array of FloatParams, `#[nested(array)]` or a
    hand-written `Params` impl), so the count can come from the config; names are fixed per load
    (CLAP/VST3 rescans aren't exposed) → renamed slots show after "Reload plugin"
-3. **Note cheat sheet** – print/PDF "which note does what" (from the address plan)
+3. **Note cheat sheet** – built (rc.4): Patch → "Note cheat sheet …", text or PDF
+3b. **Functions** (docs/concept-functions.md): JS engine for RGB matrix, sub-tab in Patch
 4. later: host compatibility (Cubase/Live/Logic), the rest of the inputs
 5. last: **RDM** (stays on the list)
 
@@ -172,7 +174,7 @@ Biggest levers first:
       a first-start pointer so people find it. Nothing important only in a hover
 - [ ] One primary action per screen (amber key), everything else plain
 - [x] Live values default to %, DEC/HEX only in expert mode
-- [ ] Note cheat sheet: print/PDF "which note does what" per song/patch (from the address plan)
+- [x] Note cheat sheet: print/PDF "which note does what" per song/patch (from the address plan)
 - [x] Quick start step 3 jumped to Settings – the MIDI mapping is in Inputs now (fixed)
 
 ## 1.4 rc.3 (from testing rc.2)

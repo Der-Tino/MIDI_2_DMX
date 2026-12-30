@@ -164,6 +164,8 @@ struct UiState {
     lib_in_win: bool,
     add_query: String,
     plan_open: bool,
+    /// note cheat sheet window open
+    sheet_open: bool,
     /// search in the Custom Fixtures picker
     fx_query: String,
     /// QLC+ import window open
@@ -2421,9 +2423,9 @@ fn wizard_notes(ui: &mut egui::Ui, show: &Show, shared: &Arc<Shared>, st: &mut U
         "Lieber selbst bestimmen, welche Note welche Lampe macht? Im Patch eine Zeile aufklappen (▸) und „Noten lernen“ drücken – dann einfach die Note spielen.",
         "Rather choose which note drives which lamp? Expand a line in the patch (▸) and press \"Learn notes\" – then just play the note.",
     ));
-    if ui.add(skin::Key::new(t("Noten-Spickzettel (Adressplan) …", "Note cheat sheet (address plan) …"))).clicked() {
+    if ui.add(skin::Key::new(t("Noten-Spickzettel …", "Note cheat sheet …"))).clicked() {
         st.tab = Tab::Patch;
-        st.plan_open = true;
+        st.sheet_open = true;
     }
 }
 
@@ -6660,6 +6662,156 @@ fn plan_html(rows: &[PlanRow], patch: &str) -> String {
 }
 
 /// Address plan: what to set on each fixture – display address and DIP switches side by side
+// ---------------------------------------------------------------------------
+// Note cheat sheet: which note does what
+// ---------------------------------------------------------------------------
+
+/// One block of the cheat sheet: a heading and its rows (what, note)
+struct SheetBlock {
+    head: String,
+    rows: Vec<(String, String)>,
+}
+
+fn note_label(ch: u8, n: u8, fmt: NoteFmt) -> String {
+    let name = config::note_name(n);
+    match fmt {
+        NoteFmt::Number => tf!("Kanal {} · Note {}", "Ch {} · note {}", ch + 1, n),
+        NoteFmt::Name => tf!("Kanal {} · {}", "Ch {} · {}", ch + 1, name),
+        _ => tf!("Kanal {} · {} ({})", "Ch {} · {} ({})", ch + 1, n, name),
+    }
+}
+
+fn sheet_blocks(show: &Show, settings: Option<&config::Settings>, fmt: NoteFmt) -> Vec<SheetBlock> {
+    let mut out = Vec::new();
+    // every device with its channels and notes
+    for f in &show.fixtures {
+        let mut rows = Vec::new();
+        for (c, ch) in f.channels.iter().enumerate() {
+            let what = format!("{} · {}", c + 1, ch.label);
+            let note = match show.midi_for(f.universe, f.slot(c)) {
+                Some((mc, n)) => note_label(mc, n, fmt),
+                None => t("– keine Note –", "– no note –").to_string(),
+            };
+            rows.push((what, note));
+        }
+        let group = if f.group.is_empty() { String::new() } else { format!(" · {}", f.group) };
+        out.push(SheetBlock { head: format!("{}{group} · U{} · {}{}", f.name, f.universe, t("Adr. ", "addr. "), f.address), rows });
+    }
+    // what else triggers light: routing and automation slots
+    if let Some(s) = settings {
+        if !s.inputs.wires.is_empty() {
+            let rows = s
+                .inputs
+                .wires
+                .iter()
+                .map(|w| (source_label(&w.src, &[]), format!("→ {} · {}", target_label(&w.dst), w.mode.label())))
+                .collect();
+            out.push(SheetBlock { head: t("Routing (Eingänge)", "Routing (Inputs)").into(), rows });
+        }
+        let slots: Vec<(String, String)> = s
+            .inputs
+            .slots
+            .iter()
+            .filter(|(_, sl)| sl.target != config::SlotTarget::None)
+            .map(|(n, sl)| {
+                let tgt = match &sl.target {
+                    config::SlotTarget::Group(g) => tf!("Gruppe {g}", "Group {g}"),
+                    config::SlotTarget::Device(d) => tf!("Gerät {d}", "Device {d}"),
+                    config::SlotTarget::Channel(d, c) => format!("{d} · {}", c + 1),
+                    config::SlotTarget::None => String::new(),
+                };
+                (config::Slot::display_name(*n, &sl.name), format!("→ {tgt}"))
+            })
+            .collect();
+        if !slots.is_empty() {
+            out.push(SheetBlock { head: t("Automations-Slots", "Automation slots").into(), rows: slots });
+        }
+    }
+    out
+}
+
+fn sheet_text(blocks: &[SheetBlock]) -> String {
+    let mut s = String::new();
+    for b in blocks {
+        s.push_str(&b.head);
+        s.push('\n');
+        for (w, n) in &b.rows {
+            s.push_str(&format!("  {w}\t{n}\n"));
+        }
+        s.push('\n');
+    }
+    s
+}
+
+fn note_sheet_window(ui: &mut egui::Ui, show: &Show, st: &mut UiState) {
+    if !st.sheet_open {
+        return;
+    }
+    let mut open = !ui.input(|i| i.key_pressed(egui::Key::Escape));
+    let blocks = sheet_blocks(show, st.settings_base.as_ref(), st.prefs.notes);
+    egui::Window::new(t("Noten-Spickzettel – welche Note macht was", "Note cheat sheet – which note does what"))
+        .id(egui::Id::new("notesheet"))
+        .open(&mut open)
+        .default_size([640.0, 560.0])
+        .vscroll(true)
+        .collapsible(false)
+        .show(ui.ctx(), |ui| {
+            ui.horizontal_wrapped(|ui| {
+                if ui.add(skin::Key::new(t("Als Text kopieren", "Copy as text"))).clicked() {
+                    ui.ctx().copy_text(sheet_text(&blocks));
+                }
+                if helped(
+                    ui.add(skin::Key::new(t("Als PDF speichern", "Save as PDF"))),
+                    "Legt den Spickzettel als PDF (A4) im Ordner export/ ab – zum Ausdrucken neben die DAW.",
+                    "Puts the cheat sheet as a PDF (A4) into the export/ folder – to print and keep next to the DAW.",
+                )
+                .clicked()
+                {
+                    let pdf_blocks: Vec<(String, Vec<(String, String)>)> = blocks.iter().map(|b| (b.head.clone(), b.rows.clone())).collect();
+                    let bytes = crate::pdf::note_sheet(
+                        t("Noten-Spickzettel", "Note cheat sheet"),
+                        &tf!("Patch: {} ({})", "Patch: {} ({})", patch_display_name(&show.patch_name), show.patch_file),
+                        &pdf_blocks,
+                        concat!("MIDI2DMX v", env!("CARGO_PKG_VERSION")),
+                    );
+                    let d = show.dir.join("export");
+                    let label = if show.patch_name.is_empty() { "patch".to_string() } else { config::file_slug(&show.patch_name) };
+                    let file = format!("{}-{label}.pdf", t("Noten", "Notes"));
+                    let r = std::fs::create_dir_all(&d)
+                        .and_then(|_| std::fs::write(d.join(&file), bytes))
+                        .map(|_| {
+                            open_path(&d);
+                            tf!("export/{file} gespeichert", "export/{file} saved")
+                        })
+                        .map_err(|e| e.to_string());
+                    st.info = Some(match r {
+                        Ok(m) => (true, m),
+                        Err(e) => (false, tf!("Fehler: {e}", "Error: {e}")),
+                    });
+                }
+                if st.patch != st.patch_base {
+                    ui.colored_label(YELLOW, t("zeigt den gespeicherten Stand", "shows the saved state"));
+                }
+            });
+            info_line(ui, st);
+            if blocks.is_empty() {
+                ui.label(RichText::new(t("Noch keine Geräte gepatcht.", "No devices patched yet.")).weak());
+            }
+            for (i, b) in blocks.iter().enumerate() {
+                ui.add_space(6.0);
+                ui.label(RichText::new(b.head.as_str()).strong().color(skin::AMBER));
+                egui::Grid::new(("sheet", i)).striped(true).num_columns(2).min_col_width(200.0).show(ui, |ui| {
+                    for (w, n) in &b.rows {
+                        ui.label(w.as_str());
+                        ui.label(RichText::new(n.as_str()).monospace());
+                        ui.end_row();
+                    }
+                });
+            }
+        });
+    st.sheet_open = open;
+}
+
 fn address_plan(ui: &mut egui::Ui, show: &Show, _params: &BridgeParams, st: &mut UiState) {
     if !st.plan_open {
         return;
@@ -6940,6 +7092,15 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                 "What to set on each device: start address and DIP switches – to copy or print.",
             )
             .clicked();
+            if helped(
+                ui.add(skin::Key::new(t("Noten-Spickzettel …", "Note cheat sheet …"))),
+                "Welche Note macht was – pro Gerät und Kanal, plus Routing und Automations-Slots. Zum Kopieren oder als PDF.",
+                "Which note does what – per device and channel, plus routing and automation slots. To copy or as a PDF.",
+            )
+            .clicked()
+            {
+                st.sheet_open = true;
+            }
         },
         |ui| {
         if st.patch.is_empty() {
@@ -7418,6 +7579,7 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
     add_device_window(ui.ctx(), show, shared, st);
     groups_window(ui.ctx(), st);
     address_plan(ui, show, params, st);
+    note_sheet_window(ui, show, st);
 
     let msgs: Vec<_> = show
         .messages
