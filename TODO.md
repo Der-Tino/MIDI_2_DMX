@@ -286,7 +286,8 @@ Look (small)
 
 ## Ideas / to discuss
 
-- [ ] **Building blocks triggered by notes** (direction agreed in chat, concept next): the "when"
+- [ ] **Building blocks triggered by notes** – concept: docs/concept-functions.md (take over as
+      much of QLC+ as possible, same names/options): the "when"
       stays in the DAW, the "what" may be prepared in the plugin – no cue lists with GO, no own
       timeline. Scene (a look, fade in/out), Chaser (steps on DAW tempo), Effect (waves, chases,
       matrix patterns, pan/tilt shapes with phase over a group). Order: scenes with fade →
