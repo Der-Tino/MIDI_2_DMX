@@ -140,6 +140,17 @@ Patch
 Help
 - [ ] Help: hover tooltips like FabFilter's help hints (chosen) – coverage of all controls still growing
 
+## Priority (2026-12-30)
+
+1. **rc.3 feedback** (comes next)
+2. **Automation slots** – see "Input routing" under 1.4. Feasible with our vendored nih-plug:
+   `Params::param_map()` can be built at load (an array of FloatParams, `#[nested(array)]` or a
+   hand-written `Params` impl), so the count can come from the config; names are fixed per load
+   (CLAP/VST3 rescans aren't exposed) → renamed slots show after "Reload plugin"
+3. **Note cheat sheet** – print/PDF "which note does what" (from the address plan)
+4. later: host compatibility (Cubase/Live/Logic), the rest of the inputs
+5. last: **RDM** (stays on the list)
+
 ## Beginner friendliness (UX review 2026-12-29)
 
 Biggest levers first:
