@@ -286,6 +286,17 @@ Look (small)
 
 ## Ideas / to discuss
 
+- [ ] **Building blocks triggered by notes** (direction agreed in chat, concept next): the "when"
+      stays in the DAW, the "what" may be prepared in the plugin – no cue lists with GO, no own
+      timeline. Scene (a look, fade in/out), Chaser (steps on DAW tempo), Effect (waves, chases,
+      matrix patterns, pan/tilt shapes with phase over a group). Order: scenes with fade →
+      chasers → effects. Rules: brightness HTP, the rest latest wins; Live tab and "No light?"
+      show which block drives a channel.
+  - **Multi mode per trigger note:** velocity ranges choose *which* block/variant (like the value
+    ranges of a fixture channel), e.g. 1–31 scene A, 32–63 scene B …; strength then fixed or by
+    aftertouch. Normal mode: velocity = strength. Zones shown in the patch and on the note cheat
+    sheet.
+
 - [ ] **QLC+ import of functions** (to discuss, market analysis first): today only fixtures/patch/
       outputs come over. Idea: turn QLC+ functions into MIDI the DAW plays –
       Scene → one chord (note per channel, velocity = value), Chaser/Sequence → a MIDI clip of
