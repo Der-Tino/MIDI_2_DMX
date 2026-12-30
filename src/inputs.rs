@@ -830,6 +830,46 @@ impl Router {
     }
 }
 
+/// Automation slots → the (buffer, slot) pairs they drive in this patch
+pub fn slot_map(show: &Show, shared: &Shared) -> Vec<(usize, Vec<(usize, usize)>)> {
+    use crate::config::SlotTarget;
+    let buf_of = |u: u16| (0..crate::shared::MAX_BUFS).find(|&b| shared.buf_active[b].load(Relaxed) && shared.buf_universe[b].load(Relaxed) == u);
+    let mut out = Vec::new();
+    for (&n, sl) in &show.inputs.slots {
+        if n == 0 || n > show.inputs.slot_count {
+            continue;
+        }
+        let mut v: Vec<(usize, usize)> = Vec::new();
+        let mut bright = |f: &crate::config::PatchedFixture, v: &mut Vec<(usize, usize)>| {
+            if let Some(b) = buf_of(f.universe) {
+                for c in 0..f.channels.len() {
+                    if f.master_affects(c) && f.slot(c) < DMX_SIZE {
+                        v.push((b, f.slot(c)));
+                    }
+                }
+            }
+        };
+        match &sl.target {
+            SlotTarget::None => {}
+            SlotTarget::Group(g) => show.fixtures.iter().filter(|f| &f.group == g).for_each(|f| bright(f, &mut v)),
+            SlotTarget::Device(d) => show.fixtures.iter().filter(|f| &f.name == d).for_each(|f| bright(f, &mut v)),
+            SlotTarget::Channel(d, c) => {
+                for f in show.fixtures.iter().filter(|f| &f.name == d) {
+                    if let Some(b) = buf_of(f.universe) {
+                        if (*c as usize) < f.channels.len() && f.slot(*c as usize) < DMX_SIZE {
+                            v.push((b, f.slot(*c as usize)));
+                        }
+                    }
+                }
+            }
+        }
+        if !v.is_empty() {
+            out.push(((n - 1) as usize, v));
+        }
+    }
+    out
+}
+
 // ---------------------------------------------------------------------------
 // MIDI devices (midir)
 // ---------------------------------------------------------------------------
@@ -996,6 +1036,19 @@ mod tests {
         a.process(&live, std::iter::repeat(0.0).take(500), &mut out);
         assert_eq!(out[0], Some(Hit::Off));
         assert_eq!(live.hits.load(Relaxed), 1);
+    }
+
+    #[test]
+    fn slot_text_roundtrip() {
+        use crate::config::{Slot, SlotTarget};
+        for sl in [
+            Slot { name: "Warp Pan".into(), target: SlotTarget::Channel("Warp M 1".into(), 5) },
+            Slot { name: "Front".into(), target: SlotTarget::Group("Stage Front".into()) },
+            Slot { name: String::new(), target: SlotTarget::Device("PAR 2".into()) },
+            Slot { name: "leer".into(), target: SlotTarget::None },
+        ] {
+            assert_eq!(Slot::parse(&sl.to_text()), sl);
+        }
     }
 
     #[test]

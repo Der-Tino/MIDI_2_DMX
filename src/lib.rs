@@ -43,8 +43,19 @@ pub struct DmxBridge {
     trig: inputs::AudioTrigger,
 }
 
+/// One automation slot: a parameter the DAW can automate
+#[derive(Params)]
+pub struct SlotParams {
+    #[id = "slot"]
+    pub value: FloatParam,
+}
+
 #[derive(Params)]
 pub struct BridgeParams {
+    /// automation slots (IDs slot_1, slot_2 … stay the same, so saved automation survives)
+    #[nested(array)]
+    pub slots: Vec<SlotParams>,
+
     #[persist = "editor-state"]
     pub editor_state: Arc<EguiState>,
 
@@ -78,7 +89,17 @@ pub struct BridgeParams {
 
 impl Default for BridgeParams {
     fn default() -> Self {
+        let (_, slot_names) = config::slot_setup();
+        let slots = slot_names
+            .into_iter()
+            .map(|name| SlotParams {
+                value: FloatParam::new(name, 0.0, FloatRange::Linear { min: 0.0, max: 1.0 })
+                    .with_value_to_string(Arc::new(|v| format!("{}", (v * 255.0).round() as u8)))
+                    .with_string_to_value(Arc::new(|s| s.trim().parse::<f32>().ok().map(|x| (x / 255.0).clamp(0.0, 1.0)))),
+            })
+            .collect();
         Self {
+            slots,
             editor_state: {
                 let (w, h) = editor::window_size(1.0, config::DEFAULT_WINDOW);
                 EguiState::from_size(w, h)
@@ -246,6 +267,15 @@ impl Plugin for DmxBridge {
             self.shared.transport_playing.store(tr.playing, Relaxed);
         }
         let trigger_mode = self.shared.inst.trigger.load(std::sync::atomic::Ordering::Relaxed);
+        // automation slots: hand the DAW's values to the sender thread
+        for (i, sp) in self.params.slots.iter().enumerate() {
+            if let Some(cell) = self.shared.slot_vals.get(i) {
+                let v = (sp.value.value().clamp(0.0, 1.0) * 255.0).round() as u16;
+                if cell.load(std::sync::atomic::Ordering::Relaxed) != v {
+                    cell.store(v, std::sync::atomic::Ordering::Relaxed);
+                }
+            }
+        }
 
         // audio trigger: a hit becomes a note (main instance: directly, trigger instance: to the main one)
         // audio trigger: hits go into the ring – the sender thread hands them to the router

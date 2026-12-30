@@ -145,7 +145,11 @@ pub struct Shared {
     pub midi_dev_status: Mutex<Vec<(String, bool, String)>>,
     /// trigger instances / OSC senders seen by this main instance
     pub sources_seen: Mutex<Vec<crate::inputs::SourceSeen>>,
+    /// automation slots: the DAW's value 0–255 (SLOT_UNSET = not seen yet), audio thread → sender
+    pub slot_vals: Vec<AtomicU16>,
 }
+
+pub const SLOT_UNSET: u16 = 0xFFFF;
 
 /// An input that stays quiet this long no longer counts
 pub const INPUT_TIMEOUT_MS: u64 = 3000;
@@ -208,6 +212,7 @@ impl Default for Shared {
             dev_queue: Mutex::new(std::collections::VecDeque::new()),
             midi_dev_status: Mutex::new(Vec::new()),
             sources_seen: Mutex::new(Vec::new()),
+            slot_vals: (0..crate::config::MAX_SLOTS).map(|_| AtomicU16::new(SLOT_UNSET)).collect(),
         }
     }
 }
@@ -299,6 +304,14 @@ impl Shared {
             Relaxed,
         );
         self.event_count.fetch_add(1, Relaxed);
+    }
+
+    /// A value from an automation slot: like a note, it ends a fader override
+    pub fn set_value(&self, b: usize, a: usize, v: u8) {
+        if b < MAX_BUFS && a < DMX_SIZE {
+            self.values[b][a].store(v, Relaxed);
+            self.midi_touch(b, a);
+        }
     }
 
     /// Velocity 1–127 → DMX 2–255

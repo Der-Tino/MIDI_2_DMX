@@ -784,6 +784,99 @@ pub struct Inputs {
     pub fixed_bpm: Option<f32>,
     /// routing: what triggers what
     pub wires: Vec<Wire>,
+    /// automation slots: how many the plugin offers the DAW (takes effect after reloading it)
+    pub slot_count: u16,
+    /// slot number (1-based) → name and what it drives
+    pub slots: std::collections::BTreeMap<u16, Slot>,
+}
+
+/// Default number of automation slots, and the most there can be
+pub const DEFAULT_SLOTS: u16 = 32;
+pub const MAX_SLOTS: u16 = 256;
+
+/// What an automation slot drives
+#[derive(Clone, Debug, PartialEq, Default)]
+pub enum SlotTarget {
+    #[default]
+    None,
+    /// the brightness of every device in a group
+    Group(String),
+    /// the brightness of one device
+    Device(String),
+    /// one channel of a device (0-based)
+    Channel(String, u16),
+}
+
+/// An automation slot: a plugin parameter the DAW can automate (any DAW, also REAPER's parameter
+/// modulation). It acts as soon as it moves – the last change wins against MIDI notes.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Slot {
+    pub name: String,
+    pub target: SlotTarget,
+}
+
+impl Slot {
+    pub fn to_text(&self) -> String {
+        let tgt = match &self.target {
+            SlotTarget::None => String::new(),
+            SlotTarget::Group(g) => format!(" | gruppe:{g}"),
+            SlotTarget::Device(d) => format!(" | gerät:{d}"),
+            SlotTarget::Channel(d, c) => format!(" | kanal:{d}#{}", c + 1),
+        };
+        format!("{}{tgt}", self.name.replace('|', "/"))
+    }
+
+    pub fn parse(v: &str) -> Slot {
+        let (name, tgt) = v.split_once('|').map(|(a, b)| (a.trim(), b.trim())).unwrap_or((v.trim(), ""));
+        let target = if let Some(g) = tgt.strip_prefix("gruppe:").or_else(|| tgt.strip_prefix("group:")) {
+            SlotTarget::Group(g.trim().to_string())
+        } else if let Some(d) = tgt.strip_prefix("gerät:").or_else(|| tgt.strip_prefix("device:")) {
+            SlotTarget::Device(d.trim().to_string())
+        } else if let Some(r) = tgt.strip_prefix("kanal:").or_else(|| tgt.strip_prefix("channel:")) {
+            match r.rsplit_once('#').and_then(|(d, c)| c.trim().parse::<u16>().ok().filter(|c| *c >= 1).map(|c| (d, c))) {
+                Some((d, c)) => SlotTarget::Channel(d.trim().to_string(), c - 1),
+                None => SlotTarget::None,
+            }
+        } else {
+            SlotTarget::None
+        };
+        Slot { name: name.to_string(), target }
+    }
+
+    /// What the DAW shows for slot `n` (1-based)
+    pub fn display_name(n: u16, name: &str) -> String {
+        if name.trim().is_empty() {
+            format!("Slot {n}")
+        } else {
+            format!("{n} · {}", name.trim())
+        }
+    }
+}
+
+/// Slot count and names from the default config folder – read when the plugin is created
+/// (before the project's own settings are known: the DAW needs the parameter list at once)
+pub fn slot_setup() -> (u16, Vec<String>) {
+    let mut count = DEFAULT_SLOTS;
+    let mut names: std::collections::BTreeMap<u16, String> = Default::default();
+    if let Ok(text) = std::fs::read_to_string(default_config_dir().join("config.txt")) {
+        for line in text.lines() {
+            let l = line.trim();
+            if l.starts_with('#') {
+                continue;
+            }
+            let Some((k, v)) = l.split_once('=') else { continue };
+            let k = k.trim().to_lowercase();
+            if k == "automation_slots" {
+                if let Ok(n) = v.trim().parse::<u16>() {
+                    count = n.min(MAX_SLOTS);
+                }
+            } else if let Some(n) = k.strip_prefix("slot").and_then(|x| x.trim().parse::<u16>().ok()) {
+                names.insert(n, Slot::parse(v).name);
+            }
+        }
+    }
+    let list = (1..=count).map(|n| Slot::display_name(n, names.get(&n).map(String::as_str).unwrap_or(""))).collect();
+    (count, list)
 }
 
 impl Default for Inputs {
@@ -796,6 +889,8 @@ impl Default for Inputs {
             routes: Vec::new(),
             fixed_bpm: None,
             wires: Vec::new(),
+            slot_count: DEFAULT_SLOTS,
+            slots: Default::default(),
         }
     }
 }
@@ -2104,6 +2199,16 @@ fn parse_config(show: &mut Show, text: &str) {
                 Ok(p) if p >= 1024 => show.inputs.trigger_port = p,
                 _ => show.msg(Level::Error, tf!("config.txt Zeile {ln}: Port 1024–65535", "config.txt line {ln}: port 1024–65535")),
             },
+            "automation_slots" => match v.parse::<u16>() {
+                Ok(n) if n <= MAX_SLOTS => show.inputs.slot_count = n,
+                _ => show.msg(Level::Error, tf!("config.txt Zeile {ln}: automation_slots 0–{MAX_SLOTS}", "config.txt line {ln}: automation_slots 0–{MAX_SLOTS}")),
+            },
+            _ if key.starts_with("slot") && key[4..].trim().parse::<u16>().is_ok() => {
+                let n = key[4..].trim().parse::<u16>().unwrap_or(0);
+                if (1..=MAX_SLOTS).contains(&n) {
+                    show.inputs.slots.insert(n, Slot::parse(v));
+                }
+            }
             "route" | "routing" => match Wire::parse(v) {
                 Ok(w) => show.inputs.wires.push(w),
                 Err(e) => show.msg(Level::Error, tf!("config.txt Zeile {ln}: {e}", "config.txt line {ln}: {e}")),
@@ -3059,6 +3164,16 @@ pub fn write_config(dir: &Path, s: &Settings) -> Result<(), String> {
         s.inputs.trigger_port,
         s.inputs.osc.map_or(t("aus", "off").to_string(), |p| p.to_string()),
     ));
+    out.push_str(t(
+        "# Automations-Slots: so viele Parameter bietet das Plugin der DAW an (wirkt nach Neuladen des Plugins)\n",
+        "# Automation slots: how many parameters the plugin offers the DAW (takes effect after reloading the plugin)\n",
+    ));
+    out.push_str(&format!("automation_slots = {}\n", s.inputs.slot_count));
+    for (n, sl) in &s.inputs.slots {
+        if !sl.name.trim().is_empty() || sl.target != SlotTarget::None {
+            out.push_str(&format!("slot {n} = {}\n", sl.to_text()));
+        }
+    }
     if !s.inputs.wires.is_empty() {
         out.push_str(t(
             "# Routing: Quelle -> Ziel | momentary|oneshot:<ms>|latch | dynamisch|<Prozent>%\n",

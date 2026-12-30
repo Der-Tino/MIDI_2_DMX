@@ -152,6 +152,9 @@ fn run(shared: Arc<Shared>, params: Arc<BridgeParams>, stop: Arc<AtomicBool>) {
     let mut net_routes = false;
     // strobe channels on tempo: (buffer, slot, factor, strobe ranges)
     let mut tempo_slots: Vec<(usize, usize, f32, Vec<config::Capability>)> = Vec::new();
+    // automation slots: (slot index, the (buffer, slot) it drives), last value seen
+    let mut auto_map: Vec<(usize, Vec<(usize, usize)>)> = Vec::new();
+    let mut auto_seen: Vec<u16> = Vec::new();
     // sACN per-channel priority (claim only patched channels), sent once a second
     let mut sacn_per_channel = false;
     let mut sacn_prio = 100u8;
@@ -196,6 +199,9 @@ fn run(shared: Arc<Shared>, params: Arc<BridgeParams>, stop: Arc<AtomicBool>) {
                 inputs = show.inputs.clone();
                 net_routes = inputs.external && inputs.routes.iter().any(|r| r.proto != config::InProto::Osc);
                 router.load(&show, &shared);
+                auto_map = crate::inputs::slot_map(&show, &shared);
+                // the first value seen after loading does not write: a slot acts once it moves
+                auto_seen = auto_map.iter().map(|(i, _)| shared.slot_vals.get(*i).map_or(crate::shared::SLOT_UNSET, |c| c.load(Relaxed))).collect();
                 sacn_per_channel = show.sacn_per_channel;
                 sacn_prio = show.sacn_priority;
                 // the same CID for data and priority packets: receivers pair them per source
@@ -291,6 +297,18 @@ fn run(shared: Arc<Shared>, params: Arc<BridgeParams>, stop: Arc<AtomicBool>) {
                 router.event(&shared, ev);
             }
             router.tick(&shared, inputs.fixed_bpm);
+            // automation slots: write on change (the latest change wins against notes)
+            for (k, (i, targets)) in auto_map.iter().enumerate() {
+                let v = shared.slot_vals.get(*i).map_or(crate::shared::SLOT_UNSET, |c| c.load(Relaxed));
+                if v != auto_seen[k] {
+                    if auto_seen[k] != crate::shared::SLOT_UNSET && v != crate::shared::SLOT_UNSET {
+                        for &(b, a) in targets {
+                            shared.set_value(b, a, v as u8);
+                        }
+                    }
+                    auto_seen[k] = v;
+                }
+            }
             if inputs.external {
                 midi_devs.reconcile(&shared, &inputs.midi_devices);
             } else {

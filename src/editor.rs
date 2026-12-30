@@ -9201,6 +9201,10 @@ fn inputs_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Ar
     let devices: Vec<String> = show.fixtures.iter().map(|f| f.name.clone()).collect();
     routing_section(ui, s, &seen, &groups, &devices, now_ms);
 
+    // ---- automation slots (inside the DAW – not external) ----
+    ui.add_space(6.0);
+    automation_section(ui, show, params, shared, s, &groups);
+
     if s.inputs.external {
         // ---- sources from outside ----
         ui.add_space(6.0);
@@ -9282,6 +9286,127 @@ fn inputs_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Ar
     ui.add_space(6.0);
     settings_save_bar(ui, show, shared, st, true);
     info_line(ui, st);
+}
+
+/// Automation slots: parameters the DAW can automate, each driving a group, device or channel
+fn automation_section(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Shared, s: &mut config::Settings, groups: &[String]) {
+    section(ui, t("Automations-Slots", "Automation slots"), |ui| {
+        hint(ui, t(
+            "Parameter, die die DAW automatisieren kann – in jeder DAW, in REAPER auch mit Parameter-Modulation. Jeder Slot steuert eine Gruppe, ein Gerät (Helligkeit) oder einen einzelnen Kanal. Er wirkt, sobald er sich bewegt; die letzte Änderung gewinnt gegen MIDI-Noten.",
+            "Parameters the DAW can automate – in any DAW, in REAPER also with parameter modulation. Each slot drives a group, a device (brightness) or a single channel. It acts as soon as it moves; the latest change wins against MIDI notes.",
+        ));
+        let loaded = params.slots.len() as u16;
+        ui.horizontal(|ui| {
+            ui.label(t("Anzahl", "Count"));
+            skin::field(ui, |ui| ui.add(egui::DragValue::new(&mut s.inputs.slot_count).range(0..=config::MAX_SLOTS)));
+            if s.inputs.slot_count != loaded {
+                ui.colored_label(YELLOW, tf!(
+                    "Speichern, dann das Plugin neu laden – die DAW kennt gerade {loaded} Slots.",
+                    "Save, then reload the plugin – the DAW knows {loaded} slots right now.",
+                ));
+            }
+        });
+        let devices: Vec<&config::PatchedFixture> = show.fixtures.iter().collect();
+        let mut remove = None;
+        egui::Grid::new("slots").striped(true).num_columns(5).spacing([8.0, 6.0]).show(ui, |ui| {
+            let keys: Vec<u16> = s.inputs.slots.keys().copied().filter(|n| *n <= s.inputs.slot_count).collect();
+            if !keys.is_empty() {
+                for h in ["Slot", "Name", t("steuert", "drives"), t("Wert", "Value"), ""] {
+                    ui.label(RichText::new(h).strong().color(head_text()));
+                }
+                ui.end_row();
+            }
+            for n in keys {
+                let Some(sl) = s.inputs.slots.get_mut(&n) else { continue };
+                ui.label(RichText::new(n.to_string()).monospace());
+                ui.add(egui::TextEdit::singleline(&mut sl.name).hint_text(t("z. B. Warp Pan", "e.g. Warp pan")).desired_width(140.0));
+                ui.push_id(("slot", n), |ui| {
+                    ui.horizontal(|ui| {
+                        let kind = match sl.target {
+                            config::SlotTarget::None => 0u8,
+                            config::SlotTarget::Group(_) => 1,
+                            config::SlotTarget::Device(_) => 2,
+                            config::SlotTarget::Channel(..) => 3,
+                        };
+                        let mut k = kind;
+                        let names = [t("– nichts –", "– nothing –"), t("Gruppe", "Group"), t("Gerät", "Device"), t("Kanal", "Channel")];
+                        skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("kind").selected_text(names[k as usize]).width(90.0).show_ui(ui, |ui| {
+                            for (i, l) in names.iter().enumerate() {
+                                ui.selectable_value(&mut k, i as u8, *l);
+                            }
+                        }));
+                        let first_dev = devices.first().map(|f| f.name.clone()).unwrap_or_default();
+                        if k != kind {
+                            sl.target = match k {
+                                1 => config::SlotTarget::Group(groups.first().cloned().unwrap_or_default()),
+                                2 => config::SlotTarget::Device(first_dev.clone()),
+                                3 => config::SlotTarget::Channel(first_dev.clone(), 0),
+                                _ => config::SlotTarget::None,
+                            };
+                        }
+                        match &mut sl.target {
+                            config::SlotTarget::Group(g) => {
+                                skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("g").selected_text(g.as_str()).width(140.0).show_ui(ui, |ui| {
+                                    for x in groups {
+                                        ui.selectable_value(g, x.clone(), x.as_str());
+                                    }
+                                }));
+                            }
+                            config::SlotTarget::Device(d) | config::SlotTarget::Channel(d, _) => {
+                                let dd = d.clone();
+                                skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("d").selected_text(dd.as_str()).width(140.0).show_ui(ui, |ui| {
+                                    for f in &devices {
+                                        ui.selectable_value(d, f.name.clone(), f.name.as_str());
+                                    }
+                                }));
+                            }
+                            config::SlotTarget::None => {}
+                        }
+                        if let config::SlotTarget::Channel(d, c) = &mut sl.target {
+                            if let Some(f) = devices.iter().find(|f| &f.name == d) {
+                                let label = |i: usize| f.channels.get(i).map_or(format!("{}", i + 1), |ch| format!("{} · {}", i + 1, ch.label));
+                                skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("c").selected_text(label(*c as usize)).width(130.0).show_ui(ui, |ui| {
+                                    for i in 0..f.channels.len() {
+                                        ui.selectable_value(c, i as u16, label(i));
+                                    }
+                                }));
+                            }
+                        }
+                    });
+                });
+                let v = shared.slot_vals.get((n - 1) as usize).map_or(shared::SLOT_UNSET, |x| x.load(Relaxed));
+                if v == shared::SLOT_UNSET || n > loaded {
+                    ui.label(RichText::new("–").weak());
+                } else {
+                    let (r, _) = ui.allocate_exact_size(egui::vec2(70.0, 12.0), egui::Sense::hover());
+                    ui.painter().rect_filled(r, 2.0, Color32::from_gray(30));
+                    let w = r.width() * v as f32 / 255.0;
+                    ui.painter().rect_filled(egui::Rect::from_min_size(r.min, egui::vec2(w, r.height())), 2.0, skin::AMBER);
+                }
+                if ui.add(skin::Key::new(RichText::new("×").size(16.0)).small().min_size(egui::vec2(28.0, 22.0))).clicked() {
+                    remove = Some(n);
+                }
+                ui.end_row();
+            }
+        });
+        if let Some(n) = remove {
+            s.inputs.slots.remove(&n);
+        }
+        let free = (1..=s.inputs.slot_count).find(|n| !s.inputs.slots.contains_key(n));
+        ui.horizontal(|ui| {
+            if ui.add_enabled(free.is_some(), skin::Key::new(t("+ Slot belegen", "+ Assign slot"))).clicked() {
+                if let Some(n) = free {
+                    s.inputs.slots.insert(n, config::Slot::default());
+                }
+            }
+            helped(
+                ui.label(RichText::new(t("Wo finde ich die Slots in der DAW?", "Where are the slots in the DAW?")).weak().small()),
+                "REAPER: auf der Spur „Hüllkurven/Automation“ → MIDI2DMX → „3 · Warp Pan“. Cubase: Automation lesen/schreiben, Parameter in der Liste. Live: am Plugin „Configure“, dann den Parameter bewegen. Neue Namen zeigt die DAW nach dem Neuladen des Plugins.",
+                "REAPER: on the track \"Envelopes/Automation\" → MIDI2DMX → \"3 · Warp pan\". Cubase: read/write automation, pick the parameter in the list. Live: \"Configure\" on the plugin, then move the parameter. The DAW shows new names after reloading the plugin.",
+            );
+        });
+        ui.ctx().request_repaint_after(std::time::Duration::from_millis(66));
+    });
 }
 
 /// the cached device list (scanned once when the tab opens)
