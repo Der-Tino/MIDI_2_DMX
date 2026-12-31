@@ -152,6 +152,10 @@ Help
 3b. **Functions** (docs/concept-functions.md): JS engine for RGB matrix, sub-tab in Patch
 4. later: host compatibility (Cubase/Live/Logic), the rest of the inputs
 5. last: **RDM** (stays on the list)
+6. far future: **standalone app** (nih-plug standalone target) – only after the functions exist:
+   set up without a DAW, live with pads / audio trigger, main instance outside the DAW (trigger
+   instances send to it). Needs MIDI clock input for tempo; always the main instance; offered
+   next to the plugin in the installer
 
 ## Beginner friendliness (UX review 2026-12-29)
 
