@@ -7061,7 +7061,7 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
     info_line(ui, st);
     ui.add_space(4.0);
 
-    let (mut open_add, mut open_plan, mut open_groups) = (false, false, false);
+    let (mut open_add, mut open_plan, mut open_groups, mut open_sheet) = (false, false, false, false);
     section_with(
         ui,
         t("Geräte", "Devices"),
@@ -7099,7 +7099,7 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
             )
             .clicked()
             {
-                st.sheet_open = true;
+                open_sheet = true;
             }
         },
         |ui| {
@@ -7572,6 +7572,7 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
     );
     st.add_win |= open_add;
     st.plan_open |= open_plan;
+    st.sheet_open |= open_sheet;
     st.groups_win |= open_groups;
 
 
