@@ -18,6 +18,9 @@ Only what changed for users – beta-to-beta back-and-forth is left out.
   like a DCA – the notes keep running underneath. Quick keys for the slot count (off, 8 … 256,
   always a multiple of 8). In REAPER "Save & restart plugin" applies a new count and names
   without taking the plugin offline by hand.
+- **Master dimmer by automation (rc.5):** Inputs → "Control the master dimmer from the DAW"
+  switches on the DAW parameter "Master" (off by default – switch it on if your project automates
+  the master). Automation slots are Expert now; fresh installs start without slots.
 - **Note cheat sheet (rc.4):** Patch → "Note cheat sheet …" lists which note drives which channel
   of every device, plus routing and automation slots – to copy or as a PDF.
 - **For beginners:** setup assistant (where the light goes, which lamps, which note), Simple /

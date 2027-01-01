@@ -772,6 +772,8 @@ pub struct Inputs {
     /// "Allow external input": audio trigger, trigger instances, MIDI devices, OSC, DMX in.
     /// Off: none of it is taken in (the settings stay)
     pub external: bool,
+    /// the DAW parameter "Master" drives the master dimmer (off: the fader in the window only)
+    pub master_auto: bool,
     /// local trigger port (OSC, 127.0.0.1 only)
     pub trigger_port: u16,
     /// OSC input device: its port, None = no OSC from the network
@@ -791,7 +793,8 @@ pub struct Inputs {
 }
 
 /// Default number of automation slots, and the most there can be
-pub const DEFAULT_SLOTS: u16 = 32;
+/// fresh installs start without slots – only the master dimmer (Expert adds slots)
+pub const DEFAULT_SLOTS: u16 = 0;
 pub const MAX_SLOTS: u16 = 256;
 
 /// What an automation slot drives
@@ -884,6 +887,7 @@ impl Default for Inputs {
     fn default() -> Self {
         Self {
             external: false,
+            master_auto: false,
             trigger_port: TRIGGER_PORT,
             osc: None,
             midi_devices: Vec::new(),
@@ -2186,6 +2190,10 @@ fn parse_config(show: &mut Show, text: &str) {
                 Some(b) => show.aftertouch_input = b,
                 None => show.msg(Level::Error, tf!("config.txt Zeile {ln}: 'an' oder 'aus' erwartet", "config.txt line {ln}: expected 'on' or 'off'")),
             },
+            "master_automation" => match parse_bool(v) {
+                Some(b) => show.inputs.master_auto = b,
+                None => show.msg(Level::Error, tf!("config.txt Zeile {ln}: 'an' oder 'aus' erwartet", "config.txt line {ln}: expected 'on' or 'off'")),
+            },
             "extern" | "external" => match parse_bool(v) {
                 Some(b) => show.inputs.external = b,
                 None => show.msg(Level::Error, tf!("config.txt Zeile {ln}: 'an' oder 'aus' erwartet", "config.txt line {ln}: expected 'on' or 'off'")),
@@ -3172,6 +3180,7 @@ pub fn write_config(dir: &Path, s: &Settings) -> Result<(), String> {
         "# Automations-Slots: so viele Parameter bietet das Plugin der DAW an (wirkt nach Neuladen des Plugins)\n",
         "# Automation slots: how many parameters the plugin offers the DAW (takes effect after reloading the plugin)\n",
     ));
+    out.push_str(&format!("master_automation = {}\n", if s.inputs.master_auto { t("an", "on") } else { t("aus", "off") }));
     out.push_str(&format!("automation_slots = {}\n", s.inputs.slot_count));
     for (n, sl) in &s.inputs.slots {
         if !sl.name.trim().is_empty() || sl.target != SlotTarget::None {

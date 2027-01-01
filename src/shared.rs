@@ -136,6 +136,8 @@ pub struct Shared {
     pub buf_input_only: [AtomicBool; MAX_BUFS],
     pub routes: RwLock<Vec<InputRoute>>,
     pub has_routes: AtomicBool,
+    /// DAW automation of "Master" is switched on in Inputs
+    pub master_auto: AtomicBool,
     /// local trigger port / OSC input device: status lines for the window
     pub osc_status: Mutex<String>,
     pub osc_dev_status: Mutex<String>,
@@ -210,6 +212,7 @@ impl Default for Shared {
             buf_input_only: std::array::from_fn(|_| AtomicBool::new(false)),
             routes: RwLock::new(Vec::new()),
             has_routes: AtomicBool::new(false),
+            master_auto: AtomicBool::new(false),
             osc_status: Mutex::new(String::new()),
             osc_dev_status: Mutex::new(String::new()),
             dev_queue: Mutex::new(std::collections::VecDeque::new()),

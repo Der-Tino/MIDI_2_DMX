@@ -239,7 +239,8 @@ impl Plugin for DmxBridge {
             if now.1 != self.seen.1 {
                 self.shared.blackout_on.store(now.1, Relaxed);
             }
-            if now.2 != self.seen.2 {
+            // master from the DAW only when switched on in Inputs (the window's fader sets it itself)
+            if now.2 != self.seen.2 && self.shared.master_auto.load(Relaxed) {
                 self.shared.set_master(now.2);
             }
             self.seen = now;

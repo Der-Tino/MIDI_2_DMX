@@ -200,6 +200,7 @@ fn run(shared: Arc<Shared>, params: Arc<BridgeParams>, stop: Arc<AtomicBool>) {
                 osc_last = vec![None; MAX_BUFS];
                 shared.apply_show(&show);
                 inputs = show.inputs.clone();
+                shared.master_auto.store(inputs.master_auto, Relaxed);
                 net_routes = inputs.external && inputs.routes.iter().any(|r| r.proto != config::InProto::Osc);
                 router.load(&show, &shared);
                 // old dimmer factors off before the new map

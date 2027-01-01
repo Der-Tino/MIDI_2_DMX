@@ -9369,9 +9369,19 @@ fn inputs_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Ar
     let devices: Vec<String> = show.fixtures.iter().map(|f| f.name.clone()).collect();
     routing_section(ui, s, &seen, &groups, &devices, now_ms);
 
-    // ---- automation slots (inside the DAW – not external) ----
+    // ---- master dimmer from the DAW, then automation slots (Expert) – inside the DAW, not external ----
     ui.add_space(6.0);
-    automation_section(ui, show, params, shared, s, &groups);
+    section(ui, t("Master-Dimmer per Automation", "Master dimmer by automation"), |ui| {
+        ui.checkbox(&mut s.inputs.master_auto, t("Master-Dimmer aus der DAW steuern", "Control the master dimmer from the DAW"));
+        hint(ui, t(
+            "Die DAW automatisiert dann den Parameter „Master“ – das ist der Master-Fader oben. Er dimmt alles gleichzeitig. Aus: Nur der Fader im Fenster zählt.",
+            "The DAW then automates the parameter \"Master\" – that's the master fader at the top. It dims everything at once. Off: only the fader in the window counts.",
+        ));
+    });
+    if expert() {
+        ui.add_space(6.0);
+        automation_section(ui, show, params, shared, s, &groups);
+    }
 
     if s.inputs.external {
         // ---- sources from outside ----
