@@ -821,7 +821,8 @@ impl Slot {
             SlotTarget::None => String::new(),
             SlotTarget::Group(g) => format!(" | gruppe:{g}"),
             SlotTarget::Device(d) => format!(" | gerät:{d}"),
-            SlotTarget::Channel(d, c) => format!(" | kanal:{d}#{}", c + 1),
+            // channel number first: a '#' would start a comment in config.txt
+            SlotTarget::Channel(d, c) => format!(" | kanal:{}:{d}", c + 1),
         };
         format!("{}{tgt}", self.name.replace('|', "/"))
     }
@@ -833,7 +834,7 @@ impl Slot {
         } else if let Some(d) = tgt.strip_prefix("gerät:").or_else(|| tgt.strip_prefix("device:")) {
             SlotTarget::Device(d.trim().to_string())
         } else if let Some(r) = tgt.strip_prefix("kanal:").or_else(|| tgt.strip_prefix("channel:")) {
-            match r.rsplit_once('#').and_then(|(d, c)| c.trim().parse::<u16>().ok().filter(|c| *c >= 1).map(|c| (d, c))) {
+            match r.split_once(':').and_then(|(c, d)| c.trim().parse::<u16>().ok().filter(|c| *c >= 1).map(|c| (d, c))) {
                 Some((d, c)) => SlotTarget::Channel(d.trim().to_string(), c - 1),
                 None => SlotTarget::None,
             }
@@ -848,7 +849,7 @@ impl Slot {
         if name.trim().is_empty() {
             format!("Slot {n}")
         } else {
-            format!("{n} · {}", name.trim())
+            format!("{n}: {}", name.trim())
         }
     }
 }
@@ -955,14 +956,16 @@ pub struct Wire {
 
 impl Wire {
     pub fn to_text(&self) -> String {
-        let note = |n: Option<(u8, u8)>| n.map_or(String::new(), |(c, n)| format!("#{}:{}", c + 1, n));
+        // no '#' in here: it starts a comment in config.txt
         let src = match &self.src {
             Source::Trigger { id, name } => format!("trigger:{id}:{name}"),
             Source::OwnAudio => "audio".into(),
             Source::Tempo(f) if *f <= 0.0 => "takt".into(),
             Source::Tempo(f) => format!("tempo:{}", fmt_num(*f)),
-            Source::MidiDevice { name, note: n } => format!("midi:{name}{}", note(*n)),
-            Source::Osc { note: n } => format!("osc{}", note(*n)),
+            Source::MidiDevice { name, note: None } => format!("midi:{name}"),
+            Source::MidiDevice { name, note: Some((c, n)) } => format!("midinote:{}:{n}:{name}", c + 1),
+            Source::Osc { note: None } => "osc".into(),
+            Source::Osc { note: Some((c, n)) } => format!("osc:{}:{n}", c + 1),
         };
         let dst = match &self.dst {
             Target::Group(g) => format!("gruppe:{g}"),
@@ -985,16 +988,11 @@ impl Wire {
         let head = parts.next().unwrap_or("");
         let (src, dst) = head.split_once("->").ok_or_else(|| bad("'Quelle -> Ziel'"))?;
         let (src, dst) = (src.trim(), dst.trim());
-        let note = |s: &str| -> Result<(String, Option<(u8, u8)>), String> {
-            match s.rsplit_once('#') {
-                Some((a, b)) => {
-                    let (c, n) = b.split_once(':').ok_or_else(|| bad(b))?;
-                    let c: u8 = c.trim().parse().ok().filter(|x| (1..=16).contains(x)).ok_or_else(|| bad(b))?;
-                    let n: u8 = n.trim().parse().ok().filter(|x| *x < 128).ok_or_else(|| bad(b))?;
-                    Ok((a.to_string(), Some((c - 1, n))))
-                }
-                None => Ok((s.to_string(), None)),
-            }
+        // "<channel 1–16>:<note>" → (channel 0-based, note)
+        let note = |c: &str, n: &str| -> Result<(u8, u8), String> {
+            let c: u8 = c.trim().parse().ok().filter(|x| (1..=16).contains(x)).ok_or_else(|| bad(c))?;
+            let n: u8 = n.trim().parse().ok().filter(|x| *x < 128).ok_or_else(|| bad(n))?;
+            Ok((c - 1, n))
         };
         let lsrc = src.to_lowercase();
         let src = if let Some(r) = src.strip_prefix("trigger:") {
@@ -1006,12 +1004,17 @@ impl Wire {
             Source::Tempo(0.0)
         } else if let Some(r) = lsrc.strip_prefix("tempo:") {
             Source::Tempo(r.replace(',', ".").parse::<f32>().ok().filter(|x| *x > 0.0 && *x <= 16.0).ok_or_else(|| bad(src))?)
+        } else if let Some(r) = src.strip_prefix("midinote:") {
+            let mut it = r.splitn(3, ':');
+            let (c, n, name) = (it.next().unwrap_or(""), it.next().unwrap_or(""), it.next().unwrap_or(""));
+            Source::MidiDevice { name: name.trim().to_string(), note: Some(note(c, n)?) }
         } else if let Some(r) = src.strip_prefix("midi:") {
-            let (name, n) = note(r)?;
-            Source::MidiDevice { name: name.trim().to_string(), note: n }
-        } else if lsrc.starts_with("osc") {
-            let (_, n) = note(src)?;
-            Source::Osc { note: n }
+            Source::MidiDevice { name: r.trim().to_string(), note: None }
+        } else if lsrc == "osc" {
+            Source::Osc { note: None }
+        } else if let Some(r) = lsrc.strip_prefix("osc:") {
+            let (c, n) = r.split_once(':').ok_or_else(|| bad(src))?;
+            Source::Osc { note: Some(note(c, n)?) }
         } else {
             return Err(bad(src));
         };
@@ -3449,7 +3452,8 @@ impl Default for UiPrefs {
             header_full: true,
             help: false,
             monitor_background: false,
-            value_fmt: 0,
+            // percent reads easiest; DEC / HEX in Settings for those who think in DMX values
+            value_fmt: 1,
             stage_view: true,
             example_hint_closed: false,
             skin: crate::skin::Skin::Rack,

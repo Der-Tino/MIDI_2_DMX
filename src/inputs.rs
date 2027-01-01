@@ -277,7 +277,11 @@ fn registry() -> &'static Mutex<Vec<Weak<Shared>>> {
 pub fn register(s: &Arc<Shared>) {
     if let Ok(mut v) = registry().lock() {
         v.retain(|w| w.strong_count() > 0);
-        v.push(Arc::downgrade(s));
+        // the host calls initialize() again on every re-activation (offline/online, new sample
+        // rate): the same instance must not count twice
+        if !v.iter().any(|w| std::ptr::eq(w.as_ptr(), Arc::as_ptr(s))) {
+            v.push(Arc::downgrade(s));
+        }
     }
 }
 
@@ -1047,6 +1051,7 @@ mod tests {
             Slot { name: String::new(), target: SlotTarget::Device("PAR 2".into()) },
             Slot { name: "leer".into(), target: SlotTarget::None },
         ] {
+            assert!(!sl.to_text().contains('#'));
             assert_eq!(Slot::parse(&sl.to_text()), sl);
         }
     }
@@ -1058,11 +1063,16 @@ mod tests {
             "audio -> gerät:PAR 1 | oneshot:120 | 80%",
             "tempo:2 -> note:1:40 | latch | 100%",
             "takt -> gruppe:Blinder | momentary | dynamisch",
-            "midi:nanoPAD#10:36 -> midi | momentary | dynamisch",
+            "midinote:10:36:nanoPAD -> midi | momentary | dynamisch",
+            "midi:nanoKEY2 -> gruppe:Front | latch | 100%",
             "osc -> midi | momentary | dynamisch",
+            "osc:1:60 -> gerät:PAR 1 | momentary | dynamisch",
         ] {
             let w = Wire::parse(txt).unwrap();
-            assert_eq!(Wire::parse(&w.to_text()).unwrap(), w, "{txt}");
+            let back = w.to_text();
+            // nothing in the text may start a comment in config.txt
+            assert!(!back.contains('#'), "{back}");
+            assert_eq!(Wire::parse(&back).unwrap(), w, "{txt}");
         }
     }
 }

@@ -1300,8 +1300,7 @@ fn top_right_controls(ui: &mut egui::Ui, params: &BridgeParams, shared: &Shared,
     ui.add_space(4.0);
     // left to right: help, support, language, then "Size 125 %" (label before its value)
     // help mode: while on, hovering things explains them
-    let help_label = if st.prefs.expert { " ? ".to_string() } else { format!(" ? {} ", t("Hilfe", "Help")) };
-    let help_btn = skin::Key::new(RichText::new(help_label).strong())
+    let help_btn = skin::Key::new(RichText::new(" ? ").strong())
         .selected(st.prefs.help);
     if ui
         .add(help_btn)
@@ -1333,23 +1332,6 @@ fn top_right_controls(ui: &mut egui::Ui, params: &BridgeParams, shared: &Shared,
     })
     .response
     .on_hover_text(t("Projekt unterstützen", "Support the project"));
-
-    ui.add_space(4.0);
-    let mut english = st.prefs.english;
-    skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("lang")
-        .selected_text(if english { "EN" } else { "DE" })
-        .width(50.0)
-        .show_ui(ui, |ui| {
-            ui.selectable_value(&mut english, true, "English");
-            ui.selectable_value(&mut english, false, "Deutsch");
-        }));
-    if english != st.prefs.english {
-        st.prefs.english = english;
-        i18n::set_english(english);
-        save_prefs(params, st);
-        // reload so that config messages appear in the new language
-        shared.reload_request.store(true, Relaxed);
-    }
 
     ui.add_space(4.0);
     ui.label(t("Größe", "Size"));
@@ -1955,7 +1937,7 @@ fn tab_buttons(ui: &mut egui::Ui, shared: &Shared, st: &mut UiState) {
         {
             st.tab = if st.tab == Tab::Monitor { Tab::Live } else { Tab::Monitor };
         }
-        let k = skin::Key::new(t("Kein Licht?", "No light?")).selected(st.diag_open);
+        let k = skin::Key::new(t("Fehlersuche", "Troubleshoot")).selected(st.diag_open);
         if helped(
             ui.add(k),
             "Geht die ganze Kette durch – Ausgabe, Blackout, Master, MIDI, Zuordnung, Netzwerk – und sagt, wo es hakt.",
@@ -2163,7 +2145,7 @@ fn diag_window(ctx: &egui::Context, show: &Show, shared: &Shared, st: &mut UiSta
     let first = steps.iter().position(|s| !s.ok && !s.soft);
     let mut open = true;
     let mut go: Option<Tab> = None;
-    egui::Window::new(t("Kein Licht? – die Kette Schritt für Schritt", "No light? – the chain step by step"))
+    egui::Window::new(t("Fehlersuche – die Kette Schritt für Schritt", "Troubleshoot – the chain step by step"))
         .id(egui::Id::new("diagwin"))
         .open(&mut open)
         .default_width(560.0)
@@ -2485,6 +2467,9 @@ fn live_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, output
     let mut stage_view = st.prefs.stage_view;
     fold_section(ui, t("Bühne", "Stage"), |ui| {
         ui.horizontal(|ui| {
+            // which patch is live – the first thing to know before the show
+            patch_label(ui, &show.patch_name, true);
+            ui.separator();
             ui.label(RichText::new(t("Ansicht:", "View:")).small());
             // either/or: two keys in one frame, one lit
             skin::switch(ui, &mut stage_view, &[(false, t("Liste", "List")), (true, t("Bühne", "Stage"))]);
@@ -2675,7 +2660,7 @@ fn live_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, output
                     fixed_cell(ui, ARROW_W, |_| {});
                     for (h, w) in [
                         t("Name", "Name"),
-                        t("Hersteller", "Maker"),
+                        t("Hersteller", "Brand"),
                         t("Modus", "Ch. mode"),
                         t("Uni.", "Uni."),
                         "DMX",
@@ -5371,7 +5356,7 @@ fn fader_block(
                         ),
                     );
                 }
-                let vfmt = if expert() { st.prefs.value_fmt } else { 1 };
+                let vfmt = st.prefs.value_fmt;
                 egui::Grid::new("chans").striped(true).show(ui, |ui| {
                     let mut heads = vec![
                         "DMX",
@@ -5616,6 +5601,8 @@ enum RowAction {
     Up(usize),
     Down(usize),
     Remove(usize),
+    /// drag and drop: line `from` goes to where line `to` is (and into its group)
+    Move(usize, usize),
 }
 
 /// Groups in the order they first appear; devices without a group last
@@ -7130,8 +7117,9 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
         }
         let n = st.patch.len();
         // fixed column widths: header and rows line up without a grid, so a row can open below
-        const W: [f32; 10] = [ARROW_W, 150.0, 130.0, 120.0, 90.0, 56.0, 86.0, 56.0, 84.0, 170.0];
-        const ORDER_W: f32 = 64.0;
+        // the DMX range sits next to the start address (no column of its own)
+        const W: [f32; 10] = [ARROW_W, 150.0, 130.0, 120.0, 64.0, 56.0, 150.0, 56.0, 0.0, 120.0];
+        const ORDER_W: f32 = 34.0;
         // which lines overlap which (same universe, DMX ranges intersect) – shown red in the row
         let ranges: Vec<Vec<(u16, usize, usize)>> = st
             .patch
@@ -7188,25 +7176,27 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                 "",
                 t("Name", "Name"),
                 t("Gruppe", "Group"),
-                t("Hersteller", "Maker"),
-                t("Modus", "Ch. mode"),
+                t("Hersteller", "Brand"),
+                t("Modus", "Mode"),
                 t("Uni.", "Uni."),
-                t("Startadr.", "Start addr."),
+                t("Adresse (DMX)", "Address (DMX)"),
                 t("Anz.", "Qty."),
-                "DMX",
-                "MIDI",
+                "",
+                t("MIDI (Kanal · Note)", "MIDI (ch · note)"),
             ];
             if st.patch.iter().any(|e| !e.group.trim().is_empty()) {
                 ui.add_space(GUTTER);
             }
             for (w, hd) in W.iter().zip(heads) {
-                cell(ui, *w, &mut |ui| {
-                    ui.label(RichText::new(hd).strong().color(head_text()));
-                });
+                if *w > 0.0 {
+                    cell(ui, *w, &mut |ui| {
+                        ui.label(RichText::new(hd).strong().color(head_text()));
+                    });
+                }
             }
             cell(ui, ORDER_W, &mut |ui| {
-                ui.label(RichText::new(t("Reihenf.", "Order")).strong().color(head_text()))
-                    .on_hover_text(t("Zeile innerhalb ihrer Gruppe verschieben", "Move the line within its group"));
+                ui.label(RichText::new("⇅").strong().color(head_text()))
+                    .on_hover_text(t("Zeilen am Griff ziehen, um sie zu verschieben", "Drag lines by the handle to move them"));
             });
         });
         // groups for sorting (Stage Left, Blinder …): a heading above each group
@@ -7259,13 +7249,11 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                     }
                 });
             }
-            let up_ok = i > 0 && st.patch[i - 1].group.trim() == g;
-            let down_ok = i + 1 < n && st.patch[i + 1].group.trim() == g;
             let open = st.patch_open.contains(&st.patch[i].name);
             let mut toggle = false;
             let mut pick = false;
             let frame_fill = if i % 2 == 1 { ui.visuals().faint_bg_color } else { Color32::TRANSPARENT };
-            egui::Frame::NONE.fill(frame_fill).show(ui, |ui| {
+            let row_resp = egui::Frame::NONE.fill(frame_fill).show(ui, |ui| {
                 table_row(ui, |ui| {
                     let e = &mut st.patch[i];
                     if any_group {
@@ -7365,33 +7353,19 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                         skin::field(ui, |ui| ui.add_sized([W[5] - 14.0, ui.spacing().interact_size.y], egui::DragValue::new(&mut e.universe).range(0..=config::MAX_UNIVERSE)))
                             .on_hover_text(t("Universum", "Universe"));
                     });
-                    cell(ui, W[6], &mut |ui| {
-                        skin::field(ui, |ui| ui.add_sized([W[6] - 14.0, ui.spacing().interact_size.y], egui::DragValue::new(&mut e.address).range(1..=512)))
-                            .on_hover_text(t("Startadresse des ersten Geräts", "Start address of the first device"));
-                    });
-                    cell(ui, W[7], &mut |ui| {
-                        skin::field(ui, |ui| ui.add_sized([W[7] - 14.0, ui.spacing().interact_size.y], egui::DragValue::new(&mut e.count).range(1..=512)))
-                            .on_hover_text(t("Wie viele gleiche Geräte hintereinander", "How many identical devices in a row"));
-                    });
                     let len = show.entry_channels(e);
-                    cell(ui, W[8], &mut |ui| {
-                        // start address (yellow, like the address plan) – end of the last device
+                    cell(ui, W[6], &mut |ui| {
+                        skin::field(ui, |ui| ui.add_sized([56.0, ui.spacing().interact_size.y], egui::DragValue::new(&mut e.address).range(1..=512)))
+                            .on_hover_text(t("Startadresse des ersten Geräts", "Start address of the first device"));
+                        // the end of the last device (red with ⚠ when it overlaps or runs past 512)
                         let cnt = e.count.max(1);
                         let step = e.spacing.unwrap_or(len.max(1));
                         let last = e.address as usize + (cnt - 1) * step + len.max(1) - 1;
                         let over = &overlaps[i];
                         let bad = last > 512 || !over.is_empty();
-                        ui.spacing_mut().item_spacing.x = 0.0;
-                        ui.label(
-                            RichText::new(e.address.to_string())
-                                .monospace()
-                                .strong()
-                                .size(15.0)
-                                .color(if bad { RED } else { INFO }),
-                        );
+                        ui.spacing_mut().item_spacing.x = 2.0;
                         let end_col = if bad { RED } else { ui.visuals().weak_text_color() };
-                        // not only red: a sign too (colour-blind, bad light on stage)
-                        let r = ui.label(RichText::new(format!("–{last}{}", if bad { " ⚠" } else { "" })).monospace().color(end_col));
+                        let r = ui.label(RichText::new(format!("– {last}{}", if bad { " ⚠" } else { "" })).monospace().color(end_col));
                         let tip = if cnt > 1 {
                             tf!("{cnt} Geräte × {len} Kanäle", "{cnt} devices × {len} channels")
                         } else {
@@ -7420,25 +7394,34 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                             }
                         }
                     });
+                    cell(ui, W[7], &mut |ui| {
+                        skin::field(ui, |ui| ui.add_sized([W[7] - 14.0, ui.spacing().interact_size.y], egui::DragValue::new(&mut e.count).range(1..=512)))
+                            .on_hover_text(t("Wie viele gleiche Geräte hintereinander", "How many identical devices in a row"));
+                    });
                     // which notes play this line – the key question while programming
                     cell(ui, W[9], &mut |ui| {
                         let last_slot = ranges[i].iter().map(|r| r.2).max().unwrap_or(1).saturating_sub(1);
                         let first_slot = ranges[i].iter().map(|r| r.1).min().unwrap_or(0);
-                        if !e.notes.is_empty() {
-                            ui.label(RichText::new(format!("✎{}", e.notes.len())).color(YELLOW).strong())
-                                .on_hover_text(tf!("{} Kanäle mit eigener MIDI-Note (▸ aufklappen)", "{} channels with a custom MIDI note (▸ expand)", e.notes.len()));
-                        }
+                        // own notes: the same text in yellow with a *, the count in the hover
+                        let own = !e.notes.is_empty();
+                        let col = if own { YELLOW } else { INFO };
+                        let star = if own { " *" } else { "" };
+                        let own_tip = if own {
+                            tf!("\n{} Kanäle mit eigener Note (▸ aufklappen)", "\n{} channels with a custom note (▸ expand)", e.notes.len())
+                        } else {
+                            String::new()
+                        };
                         match (show.default_midi_for(e.universe, first_slot), show.default_midi_for(e.universe, last_slot)) {
                             (Some((c0, n0)), Some((c1, n1))) if c0 == c1 && n0 == n1 => {
-                                ui.label(RichText::new(tf!("MIDI {} · Note {n0}", "MIDI {} · note {n0}", c0 + 1)).color(INFO))
-                                    .on_hover_text(tf!("MIDI-Kanal {}, Note {n0}", "MIDI channel {}, note {n0}", c0 + 1));
+                                ui.label(RichText::new(format!("{} · {n0}{star}", c0 + 1)).color(col))
+                                    .on_hover_text(tf!("MIDI-Kanal {}, Note {n0}{own_tip}", "MIDI channel {}, note {n0}{own_tip}", c0 + 1));
                             }
                             (Some((c0, n0)), Some((c1, n1))) if c0 == c1 => {
-                                ui.label(RichText::new(tf!("MIDI {} · Noten {n0}–{n1}", "MIDI {} · notes {n0}–{n1}", c0 + 1)).color(INFO))
-                                    .on_hover_text(tf!("MIDI-Kanal {}, Noten {n0} bis {n1}", "MIDI channel {}, notes {n0} to {n1}", c0 + 1));
+                                ui.label(RichText::new(format!("{} · {n0}–{n1}{star}", c0 + 1)).color(col))
+                                    .on_hover_text(tf!("MIDI-Kanal {}, Noten {n0} bis {n1}{own_tip}", "MIDI channel {}, notes {n0} to {n1}{own_tip}", c0 + 1));
                             }
                             (Some((c0, n0)), Some((c1, n1))) => {
-                                ui.label(RichText::new(format!("MIDI {}·{n0} – MIDI {}·{n1}", c0 + 1, c1 + 1)).color(INFO))
+                                ui.label(RichText::new(format!("{}·{n0} – {}·{n1}{star}", c0 + 1, c1 + 1)).color(col))
                                     .on_hover_text(t("Die Zeile geht über zwei MIDI-Kanäle.", "This line spans two MIDI channels."));
                             }
                             _ => {
@@ -7450,14 +7433,19 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                         }
                     });
                     // moving stays inside the group (the group itself moves at its heading)
+                    // drag handle: pull the line onto another one to move it there
                     cell(ui, ORDER_W, &mut |ui| {
-                        ui.spacing_mut().item_spacing.x = 4.0;
-                        if ui.add_enabled(up_ok, skin::Key::new("⏶")).on_hover_text(t("Nach oben", "Up")).clicked() {
-                            action = Some(RowAction::Up(i));
-                        }
-                        if ui.add_enabled(down_ok, skin::Key::new("⏷")).on_hover_text(t("Nach unten", "Down")).clicked() {
-                            action = Some(RowAction::Down(i));
-                        }
+                        ui.dnd_drag_source(egui::Id::new(("rowdrag", i)), i, |ui| {
+                            let (r, resp) = ui.allocate_exact_size(egui::vec2(16.0, 20.0), egui::Sense::hover());
+                            let col = if resp.hovered() { skin::AMBER } else { Color32::from_gray(140) };
+                            for row in 0..3 {
+                                for c in 0..2 {
+                                    ui.painter().circle_filled(egui::pos2(r.left() + 5.0 + c as f32 * 6.0, r.top() + 5.0 + row as f32 * 5.0), 1.6, col);
+                                }
+                            }
+                        })
+                        .response
+                        .on_hover_text(t("Ziehen, um die Zeile zu verschieben", "Drag to move the line"));
                     });
                     ui.spacing_mut().item_spacing.x = 6.0;
                     ui.add_space(6.0);
@@ -7527,6 +7515,16 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                     ui.add_space(4.0);
                 }
             });
+            // a line dragged by its handle and dropped here moves to this place (and group)
+            let rr = &row_resp.response;
+            if rr.dnd_hover_payload::<usize>().is_some_and(|f| *f != i) {
+                ui.painter().hline(rr.rect.x_range(), rr.rect.top(), egui::Stroke::new(2.0, skin::AMBER));
+            }
+            if let Some(from) = rr.dnd_release_payload::<usize>() {
+                if *from != i {
+                    action = Some(RowAction::Move(*from, i));
+                }
+            }
             if pick {
                 st.replace_fx = Some(i);
                 st.add_win = true;
@@ -7542,6 +7540,13 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
         match action {
             Some(RowAction::Up(i)) => st.patch.swap(i, i - 1),
             Some(RowAction::Down(i)) => st.patch.swap(i, i + 1),
+            Some(RowAction::Move(from, to)) if from != to && from < st.patch.len() && to < st.patch.len() => {
+                let group = st.patch[to].group.clone();
+                let mut e = st.patch.remove(from);
+                e.group = group;
+                st.patch.insert(to, e);
+            }
+            Some(RowAction::Move(..)) => {}
             Some(RowAction::Remove(i)) => {
                 let e = st.patch.remove(i);
                 st.patch_removed = Some((show.patch_name.clone(), i, e));
@@ -9455,8 +9460,8 @@ fn inputs_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Ar
 fn automation_section(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Shared, s: &mut config::Settings, groups: &[String]) {
     section(ui, t("Automations-Slots", "Automation slots"), |ui| {
         hint(ui, t(
-            "Parameter, die die DAW automatisieren kann – in jeder DAW, in REAPER auch mit Parameter-Modulation. Jeder Slot steuert eine Gruppe, ein Gerät (Helligkeit) oder einen einzelnen Kanal. Er wirkt, sobald er sich bewegt; die letzte Änderung gewinnt gegen MIDI-Noten.",
-            "Parameters the DAW can automate – in any DAW, in REAPER also with parameter modulation. Each slot drives a group, a device (brightness) or a single channel. It acts as soon as it moves; the latest change wins against MIDI notes.",
+            "Parameter, die die DAW automatisieren kann – in jeder DAW, in REAPER auch mit Parameter-Modulation. Ein Slot steuert den Dimmer einer ganzen Gruppe, den Dimmer eines Geräts oder einen einzelnen Kanal (z. B. Pan). Er wirkt, sobald er sich bewegt; die letzte Änderung gewinnt gegen MIDI-Noten.",
+            "Parameters the DAW can automate – in any DAW, in REAPER also with parameter modulation. A slot drives the dimmer of a whole group, the dimmer of one device, or a single channel (e.g. pan). It acts as soon as it moves; the latest change wins against MIDI notes.",
         ));
         let loaded = params.slots.len() as u16;
         ui.horizontal(|ui| {
@@ -9492,8 +9497,8 @@ fn automation_section(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, sha
                             config::SlotTarget::Channel(..) => 3,
                         };
                         let mut k = kind;
-                        let names = [t("– nichts –", "– nothing –"), t("Gruppe", "Group"), t("Gerät", "Device"), t("Kanal", "Channel")];
-                        skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("kind").selected_text(names[k as usize]).width(90.0).show_ui(ui, |ui| {
+                        let names = [t("– nichts –", "– nothing –"), t("Gruppe: Dimmer", "Group: dimmer"), t("Gerät: Dimmer", "Device: dimmer"), t("Kanal", "Channel")];
+                        skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("kind").selected_text(names[k as usize]).width(130.0).show_ui(ui, |ui| {
                             for (i, l) in names.iter().enumerate() {
                                 ui.selectable_value(&mut k, i as u8, *l);
                             }
@@ -9541,10 +9546,13 @@ fn automation_section(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, sha
                 if v == shared::SLOT_UNSET || n > loaded {
                     ui.label(RichText::new("–").weak());
                 } else {
-                    let (r, _) = ui.allocate_exact_size(egui::vec2(70.0, 12.0), egui::Sense::hover());
-                    ui.painter().rect_filled(r, 2.0, Color32::from_gray(30));
-                    let w = r.width() * v as f32 / 255.0;
-                    ui.painter().rect_filled(egui::Rect::from_min_size(r.min, egui::vec2(w, r.height())), 2.0, skin::AMBER);
+                    ui.horizontal(|ui| {
+                        let (r, _) = ui.allocate_exact_size(egui::vec2(70.0, 12.0), egui::Sense::hover());
+                        ui.painter().rect_filled(r, 2.0, Color32::from_gray(30));
+                        let w = r.width() * v as f32 / 255.0;
+                        ui.painter().rect_filled(egui::Rect::from_min_size(r.min, egui::vec2(w, r.height())), 2.0, skin::AMBER);
+                        ui.label(RichText::new(format!("{:>3.0} %", v as f32 / 2.55)).monospace());
+                    });
                 }
                 if ui.add(skin::Key::new(RichText::new("×").size(16.0)).small().min_size(egui::vec2(28.0, 22.0))).clicked() {
                     remove = Some(n);
@@ -9564,8 +9572,8 @@ fn automation_section(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, sha
             }
             helped(
                 ui.label(RichText::new(t("Wo finde ich die Slots in der DAW?", "Where are the slots in the DAW?")).weak().small()),
-                "REAPER: auf der Spur „Hüllkurven/Automation“ → MIDI2DMX → „3 · Warp Pan“. Cubase: Automation lesen/schreiben, Parameter in der Liste. Live: am Plugin „Configure“, dann den Parameter bewegen. Neue Namen zeigt die DAW nach dem Neuladen des Plugins.",
-                "REAPER: on the track \"Envelopes/Automation\" → MIDI2DMX → \"3 · Warp pan\". Cubase: read/write automation, pick the parameter in the list. Live: \"Configure\" on the plugin, then move the parameter. The DAW shows new names after reloading the plugin.",
+                "REAPER: auf der Spur „Hüllkurven/Automation“ → MIDI2DMX → „3: Warp Pan“. Cubase: Automation lesen/schreiben, Parameter in der Liste. Live: am Plugin „Configure“, dann den Parameter bewegen. Neue Namen zeigt die DAW nach dem Neuladen des Plugins.",
+                "REAPER: on the track \"Envelopes/Automation\" → MIDI2DMX → \"3: Warp pan\". Cubase: read/write automation, pick the parameter in the list. Live: \"Configure\" on the plugin, then move the parameter. The DAW shows new names after reloading the plugin.",
             );
         });
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(66));

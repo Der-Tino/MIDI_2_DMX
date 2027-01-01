@@ -94,8 +94,8 @@ impl Default for BridgeParams {
             .into_iter()
             .map(|name| SlotParams {
                 value: FloatParam::new(name, 0.0, FloatRange::Linear { min: 0.0, max: 1.0 })
-                    .with_value_to_string(Arc::new(|v| format!("{}", (v * 255.0).round() as u8)))
-                    .with_string_to_value(Arc::new(|s| s.trim().parse::<f32>().ok().map(|x| (x / 255.0).clamp(0.0, 1.0)))),
+                    .with_value_to_string(Arc::new(|v| format!("{:.0} %", v * 100.0)))
+                    .with_string_to_value(Arc::new(|s| s.trim().trim_end_matches('%').trim().parse::<f32>().ok().map(|x| (x / 100.0).clamp(0.0, 1.0)))),
             })
             .collect();
         Self {
