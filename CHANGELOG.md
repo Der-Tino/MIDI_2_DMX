@@ -14,6 +14,10 @@ Only what changed for users – beta-to-beta back-and-forth is left out.
   in any DAW, in REAPER also with parameter modulation. Each slot drives a group, a device
   (brightness) or one channel; it acts once it moves, the latest change wins against notes. Set
   up under Inputs; names show in the DAW after reloading the plugin.
+- **Group / device dimmer (rc.5):** automation slots on a group or device scale the brightness
+  like a DCA – the notes keep running underneath. Quick keys for the slot count (off, 8 … 256,
+  always a multiple of 8). In REAPER "Save & restart plugin" applies a new count and names
+  without taking the plugin offline by hand.
 - **Note cheat sheet (rc.4):** Patch → "Note cheat sheet …" lists which note drives which channel
   of every device, plus routing and automation slots – to copy or as a PDF.
 - **For beginners:** setup assistant (where the light goes, which lamps, which note), Simple /

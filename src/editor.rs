@@ -9485,6 +9485,21 @@ fn automation_section(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, sha
                 ));
             }
         });
+        // REAPER: restart in place (FX offline/online), so new count and names show up
+        if let Some(r) = shared.reaper.get().filter(|r| GUI_ON_MAIN_THREAD && r.can_restart()) {
+            let key = skin::Key::new(t("Speichern & Plugin neu starten", "Save & restart plugin")).small();
+            if helped(
+                ui.add(key),
+                "Speichert und startet das Plugin in REAPER neu (kurz offline und wieder online), damit die DAW neue Slot-Anzahl und Namen kennt. Das Licht ist dabei einen Moment aus.",
+                "Saves and restarts the plugin in REAPER (briefly offline and online again) so the DAW knows the new slot count and names. The light goes out for a moment.",
+            )
+            .clicked()
+            {
+                if config::write_config(&show.dir, s).is_ok() {
+                    r.request_restart();
+                }
+            }
+        }
         let devices: Vec<&config::PatchedFixture> = show.fixtures.iter().collect();
         let mut remove = None;
         egui::Grid::new("slots").striped(true).num_columns(5).spacing([8.0, 6.0]).show(ui, |ui| {

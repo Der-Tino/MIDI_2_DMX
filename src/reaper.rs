@@ -18,6 +18,27 @@ type GetContextFn = unsafe extern "C" fn(host: *const c_void, sel: c_int) -> *mu
 type GetTrackValueFn = unsafe extern "C" fn(track: *mut c_void, parm: *const c_char) -> f64;
 type SetTrackValueFn = unsafe extern "C" fn(track: *mut c_void, parm: *const c_char, val: f64) -> bool;
 type IsRealtimeFn = unsafe extern "C" fn() -> c_int;
+type FxCountFn = unsafe extern "C" fn(track: *mut c_void) -> c_int;
+type FxNameFn = unsafe extern "C" fn(track: *mut c_void, fx: c_int, buf: *mut c_char, len: c_int) -> bool;
+type FxOfflineFn = unsafe extern "C" fn(track: *mut c_void, fx: c_int, offline: bool);
+type RegisterFn = unsafe extern "C" fn(name: *const c_char, info: *mut c_void) -> c_int;
+
+/// Pending restart, done from REAPER's timer on the main thread – never from inside the
+/// instance that is being restarted (its editor would be torn down under our feet)
+static RESTART: std::sync::Mutex<Option<(usize, c_int, FxOfflineFn, RegisterFn)>> = std::sync::Mutex::new(None);
+
+extern "C" fn restart_timer() {
+    let job = RESTART.lock().ok().and_then(|mut g| g.take());
+    if let Some((track, fx, offline, register)) = job {
+        // SAFETY: REAPER API on the main thread (timer callback); track and index were valid
+        // a moment ago, REAPER ignores an index that no longer exists
+        unsafe {
+            register(c"-timer".as_ptr(), restart_timer as *mut c_void);
+            offline(track as *mut c_void, fx, true);
+            offline(track as *mut c_void, fx, false);
+        }
+    }
+}
 
 /// Live state as seen by the audio thread
 pub const LIVE_UNKNOWN: u8 = 0;
@@ -30,6 +51,10 @@ pub struct Reaper {
     get_value: Option<GetTrackValueFn>,
     set_value: Option<SetTrackValueFn>,
     is_realtime: Option<IsRealtimeFn>,
+    fx_count: Option<FxCountFn>,
+    fx_name: Option<FxNameFn>,
+    fx_offline: Option<FxOfflineFn>,
+    register: Option<RegisterFn>,
     /// last result of the audio-thread check while playing (LIVE_*)
     pub live: AtomicU8,
     /// the flag was switched on by the plugin at least once
@@ -49,6 +74,10 @@ impl Reaper {
                 get_value: func(&api, c"GetMediaTrackInfo_Value"),
                 set_value: func(&api, c"SetMediaTrackInfo_Value"),
                 is_realtime: func(&api, c"IsInRealTimeAudio"),
+                fx_count: func(&api, c"TrackFX_GetCount"),
+                fx_name: func(&api, c"TrackFX_GetFXName"),
+                fx_offline: func(&api, c"TrackFX_SetOffline"),
+                register: func(&api, c"plugin_register"),
                 api,
                 live: AtomicU8::new(LIVE_UNKNOWN),
                 applied: AtomicBool::new(false),
@@ -93,6 +122,48 @@ impl Reaper {
                 Err("REAPER refused")
             }
         }
+    }
+
+    /// Our FX slot on the track: the one MIDI2DMX there (`None` if there are several or none –
+    /// then we can't tell which one we are). Main thread only.
+    fn own_fx(&self) -> Option<(*mut c_void, c_int)> {
+        let (count, name) = (self.fx_count?, self.fx_name?);
+        let tr = self.track()?;
+        let mut found = None;
+        // SAFETY: documented REAPER API, buffer length passed along
+        unsafe {
+            for i in 0..count(tr) {
+                let mut buf = [0 as c_char; 256];
+                if name(tr, i, buf.as_mut_ptr(), buf.len() as c_int) {
+                    let n = CStr::from_ptr(buf.as_ptr()).to_string_lossy().to_lowercase();
+                    if n.contains("midi2dmx") {
+                        if found.is_some() {
+                            return None;
+                        }
+                        found = Some(i);
+                    }
+                }
+            }
+        }
+        found.map(|i| (tr, i))
+    }
+
+    /// Can the plugin restart itself here (REAPER, exactly one MIDI2DMX on this track)?
+    pub fn can_restart(&self) -> bool {
+        self.fx_offline.is_some() && self.register.is_some() && self.own_fx().is_some()
+    }
+
+    /// Restart this instance (FX offline and online again) shortly after, from REAPER's timer,
+    /// so the DAW picks up new parameters. Main thread only.
+    pub fn request_restart(&self) -> bool {
+        let (Some(offline), Some(register), Some((tr, fx))) = (self.fx_offline, self.register, self.own_fx()) else {
+            return false;
+        };
+        if let Ok(mut g) = RESTART.lock() {
+            *g = Some((tr as usize, fx, offline, register));
+        }
+        // SAFETY: documented REAPER API; the timer unregisters itself when it ran
+        unsafe { register(c"timer".as_ptr(), restart_timer as *mut c_void) != 0 }
     }
 
     /// Audio thread: remember whether this block is processed live (not rendered ahead).
