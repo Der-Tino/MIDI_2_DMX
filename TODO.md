@@ -148,6 +148,10 @@ Help
    `Params::param_map()` can be built at load (an array of FloatParams, `#[nested(array)]` or a
    hand-written `Params` impl), so the count can come from the config; names are fixed per load
    (CLAP/VST3 rescans aren't exposed) → renamed slots show after "Reload plugin"
+2b. **Automation slot controls** (rc.5 has group/device dimmer as a DCA on the brightness
+   channels – dimmer, or RGB/W when a fixture has none): next, group colour and group FX
+   controls; per device in the patch a "Controls" tab with checkboxes which channels a group /
+   device control acts on (for fixtures whose mode is set up oddly; RGB as fallback for scaling)
 3. **Note cheat sheet** – built (rc.4): Patch → "Note cheat sheet …", text or PDF
 3b. **Functions** (docs/concept-functions.md): JS engine for RGB matrix, sub-tab in Patch
 4. later: host compatibility (Cubase/Live/Logic), the rest of the inputs

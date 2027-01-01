@@ -153,8 +153,11 @@ fn run(shared: Arc<Shared>, params: Arc<BridgeParams>, stop: Arc<AtomicBool>) {
     // strobe channels on tempo: (buffer, slot, factor, strobe ranges)
     let mut tempo_slots: Vec<(usize, usize, f32, Vec<config::Capability>)> = Vec::new();
     // automation slots: (slot index, the (buffer, slot) it drives), last value seen
-    let mut auto_map: Vec<(usize, Vec<(usize, usize)>)> = Vec::new();
+    let mut auto_map: Vec<(usize, bool, Vec<(usize, usize)>)> = Vec::new();
     let mut auto_seen: Vec<u16> = Vec::new();
+    // group / device dimmer slots that have moved (only those scale – a slot at 0 after loading
+    // must not make anything dark)
+    let mut auto_moved: Vec<bool> = Vec::new();
     // sACN per-channel priority (claim only patched channels), sent once a second
     let mut sacn_per_channel = false;
     let mut sacn_prio = 100u8;
@@ -199,9 +202,13 @@ fn run(shared: Arc<Shared>, params: Arc<BridgeParams>, stop: Arc<AtomicBool>) {
                 inputs = show.inputs.clone();
                 net_routes = inputs.external && inputs.routes.iter().any(|r| r.proto != config::InProto::Osc);
                 router.load(&show, &shared);
+                // old dimmer factors off before the new map
+                let old: Vec<(usize, usize)> = auto_map.iter().filter(|x| x.1).flat_map(|x| x.2.iter().copied()).collect();
+                shared.set_dca(&old, &[]);
                 auto_map = crate::inputs::slot_map(&show, &shared);
                 // the first value seen after loading does not write: a slot acts once it moves
-                auto_seen = auto_map.iter().map(|(i, _)| shared.slot_vals.get(*i).map_or(crate::shared::SLOT_UNSET, |c| c.load(Relaxed))).collect();
+                auto_seen = auto_map.iter().map(|(i, _, _)| shared.slot_vals.get(*i).map_or(crate::shared::SLOT_UNSET, |c| c.load(Relaxed))).collect();
+                auto_moved = vec![false; auto_map.len()];
                 sacn_per_channel = show.sacn_per_channel;
                 sacn_prio = show.sacn_priority;
                 // the same CID for data and priority packets: receivers pair them per source
@@ -298,16 +305,34 @@ fn run(shared: Arc<Shared>, params: Arc<BridgeParams>, stop: Arc<AtomicBool>) {
             }
             router.tick(&shared, inputs.fixed_bpm);
             // automation slots: write on change (the latest change wins against notes)
-            for (k, (i, targets)) in auto_map.iter().enumerate() {
+            let mut dca_changed = false;
+            for (k, (i, scale, targets)) in auto_map.iter().enumerate() {
                 let v = shared.slot_vals.get(*i).map_or(crate::shared::SLOT_UNSET, |c| c.load(Relaxed));
                 if v != auto_seen[k] {
                     if auto_seen[k] != crate::shared::SLOT_UNSET && v != crate::shared::SLOT_UNSET {
-                        for &(b, a) in targets {
-                            shared.set_value(b, a, v as u8);
+                        if *scale {
+                            auto_moved[k] = true;
+                            dca_changed = true;
+                        } else {
+                            for &(b, a) in targets {
+                                shared.set_value(b, a, v as u8);
+                            }
                         }
                     }
                     auto_seen[k] = v;
                 }
+            }
+            // group / device dimmer: factors of all moved slots, several on one channel multiply
+            if dca_changed {
+                let reset: Vec<(usize, usize)> = auto_map.iter().filter(|x| x.1).flat_map(|x| x.2.iter().copied()).collect();
+                let mut f: Vec<(usize, usize, u16)> = Vec::new();
+                for (k, (_, scale, targets)) in auto_map.iter().enumerate() {
+                    if *scale && auto_moved[k] && auto_seen[k] != crate::shared::SLOT_UNSET {
+                        let permille = (auto_seen[k] as u32 * 1000 / 255) as u16;
+                        f.extend(targets.iter().map(|&(b, a)| (b, a, permille)));
+                    }
+                }
+                shared.set_dca(&reset, &f);
             }
             if inputs.external {
                 midi_devs.reconcile(&shared, &inputs.midi_devices);

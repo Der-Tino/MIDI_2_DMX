@@ -834,8 +834,9 @@ impl Router {
     }
 }
 
-/// Automation slots → the (buffer, slot) pairs they drive in this patch
-pub fn slot_map(show: &Show, shared: &Shared) -> Vec<(usize, Vec<(usize, usize)>)> {
+/// Automation slots → the (buffer, slot) pairs they drive in this patch, and whether they scale
+/// (group / device dimmer, like a DCA) or set the value (one channel)
+pub fn slot_map(show: &Show, shared: &Shared) -> Vec<(usize, bool, Vec<(usize, usize)>)> {
     use crate::config::SlotTarget;
     let buf_of = |u: u16| (0..crate::shared::MAX_BUFS).find(|&b| shared.buf_active[b].load(Relaxed) && shared.buf_universe[b].load(Relaxed) == u);
     let mut out = Vec::new();
@@ -868,7 +869,8 @@ pub fn slot_map(show: &Show, shared: &Shared) -> Vec<(usize, Vec<(usize, usize)>
             }
         }
         if !v.is_empty() {
-            out.push(((n - 1) as usize, v));
+            let scale = matches!(sl.target, SlotTarget::Group(_) | SlotTarget::Device(_));
+            out.push(((n - 1) as usize, scale, v));
         }
     }
     out

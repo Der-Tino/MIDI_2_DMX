@@ -9460,8 +9460,8 @@ fn inputs_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Ar
 fn automation_section(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Shared, s: &mut config::Settings, groups: &[String]) {
     section(ui, t("Automations-Slots", "Automation slots"), |ui| {
         hint(ui, t(
-            "Parameter, die die DAW automatisieren kann – in jeder DAW, in REAPER auch mit Parameter-Modulation. Ein Slot steuert den Dimmer einer ganzen Gruppe, den Dimmer eines Geräts oder einen einzelnen Kanal (z. B. Pan). Er wirkt, sobald er sich bewegt; die letzte Änderung gewinnt gegen MIDI-Noten.",
-            "Parameters the DAW can automate – in any DAW, in REAPER also with parameter modulation. A slot drives the dimmer of a whole group, the dimmer of one device, or a single channel (e.g. pan). It acts as soon as it moves; the latest change wins against MIDI notes.",
+            "Parameter, die die DAW automatisieren kann – in jeder DAW, in REAPER auch mit Parameter-Modulation. Gruppen- und Geräte-Dimmer regeln die Helligkeit wie ein DCA: Die Noten laufen weiter, der Slot skaliert sie (100 % = unverändert). Ein Kanal-Slot setzt den Wert direkt (z. B. Pan) – die letzte Änderung gewinnt gegen MIDI-Noten. Jeder Slot wirkt erst, sobald er sich bewegt.",
+            "Parameters the DAW can automate – in any DAW, in REAPER also with parameter modulation. Group and device dimmers scale the brightness like a DCA: the notes keep running, the slot scales them (100 % = untouched). A channel slot sets the value directly (e.g. pan) – the latest change wins against MIDI notes. Every slot only acts once it moves.",
         ));
         let loaded = params.slots.len() as u16;
         ui.horizontal(|ui| {
@@ -9497,7 +9497,7 @@ fn automation_section(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, sha
                             config::SlotTarget::Channel(..) => 3,
                         };
                         let mut k = kind;
-                        let names = [t("– nichts –", "– nothing –"), t("Gruppe: Dimmer", "Group: dimmer"), t("Gerät: Dimmer", "Device: dimmer"), t("Kanal", "Channel")];
+                        let names = [t("– nichts –", "– nothing –"), t("Gruppen-Dimmer", "Group Dimmer"), t("Geräte-Dimmer", "Device Dimmer"), t("Kanal", "Channel")];
                         skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("kind").selected_text(names[k as usize]).width(130.0).show_ui(ui, |ui| {
                             for (i, l) in names.iter().enumerate() {
                                 ui.selectable_value(&mut k, i as u8, *l);

@@ -147,6 +147,9 @@ pub struct Shared {
     pub sources_seen: Mutex<Vec<crate::inputs::SourceSeen>>,
     /// automation slots: the DAW's value 0–255 (SLOT_UNSET = not seen yet), audio thread → sender
     pub slot_vals: Vec<AtomicU16>,
+    /// group / device dimmer from automation slots: a factor per slot in ‰ (1000 = untouched),
+    /// on brightness channels only – like a DCA, the notes keep working underneath
+    dca: [Row<AtomicU16>; MAX_BUFS],
 }
 
 pub const SLOT_UNSET: u16 = 0xFFFF;
@@ -213,6 +216,7 @@ impl Default for Shared {
             midi_dev_status: Mutex::new(Vec::new()),
             sources_seen: Mutex::new(Vec::new()),
             slot_vals: (0..crate::config::MAX_SLOTS).map(|_| AtomicU16::new(SLOT_UNSET)).collect(),
+            dca: std::array::from_fn(|_| row(|| AtomicU16::new(1000))),
         }
     }
 }
@@ -304,6 +308,22 @@ impl Shared {
             Relaxed,
         );
         self.event_count.fetch_add(1, Relaxed);
+    }
+
+    /// Group / device dimmer factors: all back to 100 %, then these (buffer, slot, ‰) applied
+    /// (several on one channel multiply)
+    pub fn set_dca(&self, reset: &[(usize, usize)], factors: &[(usize, usize, u16)]) {
+        for &(b, a) in reset {
+            if b < MAX_BUFS && a < DMX_SIZE {
+                self.dca[b][a].store(1000, Relaxed);
+            }
+        }
+        for &(b, a, f) in factors {
+            if b < MAX_BUFS && a < DMX_SIZE {
+                let cur = self.dca[b][a].load(Relaxed) as u32;
+                self.dca[b][a].store((cur * f.min(1000) as u32 / 1000) as u16, Relaxed);
+            }
+        }
     }
 
     /// A value from an automation slot: like a note, it ends a fader override
@@ -421,7 +441,8 @@ impl Shared {
         let o = self.ovr[b][a].load(Relaxed);
         let v = if o != TEST_NONE { o as u8 } else { self.effective_raw(b, a) };
         if self.intensity[b][a].load(Relaxed) {
-            (v as f32 * master + 0.5) as u8
+            let dca = self.dca[b][a].load(Relaxed).min(1000) as f32 / 1000.0;
+            (v as f32 * master * dca + 0.5) as u8
         } else {
             v
         }
