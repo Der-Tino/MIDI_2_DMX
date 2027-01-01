@@ -8272,7 +8272,7 @@ fn fixtures_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiStat
             fx.channels.remove(i);
             fx.open_caps.remove(i);
         }
-        None => {}
+        Some(RowAction::Move(..)) | None => {}
     }
 
     if discard {
