@@ -9466,7 +9466,18 @@ fn automation_section(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, sha
         let loaded = params.slots.len() as u16;
         ui.horizontal(|ui| {
             ui.label(t("Anzahl", "Count"));
-            skin::field(ui, |ui| ui.add(egui::DragValue::new(&mut s.inputs.slot_count).range(0..=config::MAX_SLOTS)));
+            // quick choice; in Expert any multiple of 8
+            for n in [0u16, 8, 16, 32, 64, 128, 256] {
+                let label = if n == 0 { t("aus", "off").to_string() } else { n.to_string() };
+                if ui.add(skin::Key::new(label).small().selected(s.inputs.slot_count == n)).clicked() {
+                    s.inputs.slot_count = n;
+                }
+            }
+            if expert() {
+                skin::field(ui, |ui| ui.add(egui::DragValue::new(&mut s.inputs.slot_count).range(0..=config::MAX_SLOTS).speed(0.25)));
+                s.inputs.slot_count = (s.inputs.slot_count + 4) / 8 * 8;
+                s.inputs.slot_count = s.inputs.slot_count.min(config::MAX_SLOTS);
+            }
             if s.inputs.slot_count != loaded {
                 ui.colored_label(YELLOW, tf!(
                     "Speichern, dann das Plugin neu laden – die DAW kennt gerade {loaded} Slots.",

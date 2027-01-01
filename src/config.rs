@@ -2203,7 +2203,8 @@ fn parse_config(show: &mut Show, text: &str) {
                 _ => show.msg(Level::Error, tf!("config.txt Zeile {ln}: Port 1024–65535", "config.txt line {ln}: port 1024–65535")),
             },
             "automation_slots" => match v.parse::<u16>() {
-                Ok(n) if n <= MAX_SLOTS => show.inputs.slot_count = n,
+                // always a multiple of 8
+                Ok(n) if n <= MAX_SLOTS => show.inputs.slot_count = (n + 7) / 8 * 8,
                 _ => show.msg(Level::Error, tf!("config.txt Zeile {ln}: automation_slots 0–{MAX_SLOTS}", "config.txt line {ln}: automation_slots 0–{MAX_SLOTS}")),
             },
             _ if key.starts_with("slot") && key[4..].trim().parse::<u16>().is_ok() => {
