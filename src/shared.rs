@@ -138,6 +138,12 @@ pub struct Shared {
     pub has_routes: AtomicBool,
     /// DAW automation of "Master" is switched on in Inputs
     pub master_auto: AtomicBool,
+    /// the DAW moved "Master" while that is switched off (hint in the window)
+    pub master_ignored: AtomicBool,
+    /// automation slots that moved since loading (only those act)
+    pub slot_moved: Vec<AtomicBool>,
+    /// group / device dimmers below 100 %: (slot label, ‰) – shown in Live and the troubleshooting
+    pub dca_info: Mutex<Vec<(String, u16)>>,
     /// local trigger port / OSC input device: status lines for the window
     pub osc_status: Mutex<String>,
     pub osc_dev_status: Mutex<String>,
@@ -213,6 +219,9 @@ impl Default for Shared {
             routes: RwLock::new(Vec::new()),
             has_routes: AtomicBool::new(false),
             master_auto: AtomicBool::new(false),
+            master_ignored: AtomicBool::new(false),
+            slot_moved: (0..crate::config::MAX_SLOTS).map(|_| AtomicBool::new(false)).collect(),
+            dca_info: Mutex::new(Vec::new()),
             osc_status: Mutex::new(String::new()),
             osc_dev_status: Mutex::new(String::new()),
             dev_queue: Mutex::new(std::collections::VecDeque::new()),

@@ -242,6 +242,9 @@ impl Plugin for DmxBridge {
             // master from the DAW only when switched on in Inputs (the window's fader sets it itself)
             if now.2 != self.seen.2 && self.shared.master_auto.load(Relaxed) {
                 self.shared.set_master(now.2);
+            } else if now.2 != self.seen.2 && (now.2 - self.shared.master()).abs() > 0.002 {
+                // the DAW moved it (the window's fader sets both) while it is switched off
+                self.shared.master_ignored.store(true, Relaxed);
             }
             self.seen = now;
             // bypass straight from the host: nothing goes out while it is on

@@ -210,6 +210,12 @@ fn run(shared: Arc<Shared>, params: Arc<BridgeParams>, stop: Arc<AtomicBool>) {
                 // the first value seen after loading does not write: a slot acts once it moves
                 auto_seen = auto_map.iter().map(|(i, _, _)| shared.slot_vals.get(*i).map_or(crate::shared::SLOT_UNSET, |c| c.load(Relaxed))).collect();
                 auto_moved = vec![false; auto_map.len()];
+                for m in &shared.slot_moved {
+                    m.store(false, Relaxed);
+                }
+                if let Ok(mut g) = shared.dca_info.lock() {
+                    g.clear();
+                }
                 sacn_per_channel = show.sacn_per_channel;
                 sacn_prio = show.sacn_priority;
                 // the same CID for data and priority packets: receivers pair them per source
@@ -311,6 +317,9 @@ fn run(shared: Arc<Shared>, params: Arc<BridgeParams>, stop: Arc<AtomicBool>) {
                 let v = shared.slot_vals.get(*i).map_or(crate::shared::SLOT_UNSET, |c| c.load(Relaxed));
                 if v != auto_seen[k] {
                     if auto_seen[k] != crate::shared::SLOT_UNSET && v != crate::shared::SLOT_UNSET {
+                        if let Some(m) = shared.slot_moved.get(*i) {
+                            m.store(true, Relaxed);
+                        }
                         if *scale {
                             auto_moved[k] = true;
                             dca_changed = true;
@@ -327,13 +336,22 @@ fn run(shared: Arc<Shared>, params: Arc<BridgeParams>, stop: Arc<AtomicBool>) {
             if dca_changed {
                 let reset: Vec<(usize, usize)> = auto_map.iter().filter(|x| x.1).flat_map(|x| x.2.iter().copied()).collect();
                 let mut f: Vec<(usize, usize, u16)> = Vec::new();
-                for (k, (_, scale, targets)) in auto_map.iter().enumerate() {
+                let mut info: Vec<(String, u16)> = Vec::new();
+                for (k, (i, scale, targets)) in auto_map.iter().enumerate() {
                     if *scale && auto_moved[k] && auto_seen[k] != crate::shared::SLOT_UNSET {
                         let permille = (auto_seen[k] as u32 * 1000 / 255) as u16;
                         f.extend(targets.iter().map(|&(b, a)| (b, a, permille)));
+                        if permille < 1000 {
+                            let n = (*i + 1) as u16;
+                            let name = inputs.slots.get(&n).map_or(String::new(), |s| s.name.clone());
+                            info.push((config::Slot::display_name(n, &name), permille));
+                        }
                     }
                 }
                 shared.set_dca(&reset, &f);
+                if let Ok(mut g) = shared.dca_info.lock() {
+                    *g = info;
+                }
             }
             if inputs.external {
                 midi_devs.reconcile(&shared, &inputs.midi_devices);

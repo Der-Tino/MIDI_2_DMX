@@ -2024,6 +2024,23 @@ fn diagnose(show: &Show, shared: &Shared, st: &UiState) -> Vec<DiagStep> {
         t("Master steht auf 0 % – oben hochziehen.", "Master is at 0 % – pull it up at the top.").into(),
         None,
     );
+    let dca = shared.dca_info.lock().map(|g| g.clone()).unwrap_or_default();
+    let list: Vec<String> = dca.iter().map(|(n, p)| format!("{n} {:.0} %", *p as f32 / 10.0)).collect();
+    step(
+        dca.is_empty(),
+        true,
+        t("Kein Gruppen-/Geräte-Dimmer aus der Automation dimmt", "No group / device dimmer from automation dims").into(),
+        tf!("Automation dimmt: {} – in der DAW hochziehen (Eingänge → Automations-Slots, Expert).", "Automation dims: {} – pull it up in the DAW (Inputs → Automation slots, Expert).", list.join(" · ")),
+        Some(Tab::Inputs),
+    );
+    let ignored = shared.master_ignored.load(Relaxed) && !shared.master_auto.load(Relaxed);
+    step(
+        !ignored,
+        true,
+        t("Master-Automation: passt", "Master automation: fine").into(),
+        t("Die DAW bewegt „Master“, aber „Master-Dimmer aus der DAW steuern“ ist aus (Eingänge).", "The DAW moves \"Master\", but \"Control the master dimmer from the DAW\" is off (Inputs).").into(),
+        Some(Tab::Inputs),
+    );
     // 2. configuration
     let errs = show.error_count();
     step(
@@ -2440,6 +2457,14 @@ fn live_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, output
             }
         });
         ui.add_space(6.0);
+    }
+
+    // group / device dimmers from automation below 100 % – otherwise dark light is a riddle
+    let dca = shared.dca_info.lock().map(|g| g.clone()).unwrap_or_default();
+    if !dca.is_empty() {
+        let list: Vec<String> = dca.iter().map(|(n, p)| format!("{n} {:.0} %", *p as f32 / 10.0)).collect();
+        ui.colored_label(YELLOW, tf!("Gedimmt durch Automation: {}", "Dimmed by automation: {}", list.join(" · ")));
+        ui.add_space(4.0);
     }
 
     if show.fixtures.is_empty() {
@@ -6711,7 +6736,8 @@ fn sheet_blocks(show: &Show, settings: Option<&config::Settings>, fmt: NoteFmt) 
             })
             .collect();
         if !slots.is_empty() {
-            out.push(SheetBlock { head: t("Automations-Slots", "Automation slots").into(), rows: slots });
+            let head = if expert() { t("Automations-Slots", "Automation slots") } else { t("Automations-Slots (im Expert-Modus)", "Automation slots (in Expert mode)") };
+            out.push(SheetBlock { head: head.into(), rows: slots });
         }
     }
     out
@@ -9275,6 +9301,11 @@ fn inputs_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Ar
         return;
     }
 
+    // unsaved changes: say so at the top too – the save bar is far down in this long tab
+    if st.settings != st.settings_base {
+        ui.add_space(4.0);
+        settings_save_bar(ui, show, shared, st, true);
+    }
     let Some(s) = st.settings.as_mut() else { return };
     // external input: the switch sits with the role – it decides what this instance takes in
     ui.add_space(4.0);
@@ -9319,6 +9350,24 @@ fn inputs_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Ar
             "Poly Aftertouch ändert den Wert einer gehaltenen Note: im MIDI-Editor die Lane „Poly Aftertouch“ wählen und für die Note eine Kurve zeichnen.",
             "Poly aftertouch changes the value of a held note: pick the \"Poly Aftertouch\" lane in the MIDI editor and draw a curve for the note.",
         );
+    });
+
+    // ---- master dimmer from the DAW – the automation a beginner needs ----
+    ui.add_space(6.0);
+    section(ui, t("Master-Dimmer per Automation", "Master dimmer by automation"), |ui| {
+        ui.checkbox(&mut s.inputs.master_auto, t("Master-Dimmer aus der DAW steuern", "Control the master dimmer from the DAW"));
+        hint(ui, t(
+            "Die DAW automatisiert dann den Parameter „Master“ – das ist der Master-Fader oben. Er dimmt alles gleichzeitig. Aus: Nur der Fader im Fenster zählt.",
+            "The DAW then automates the parameter \"Master\" – that's the master fader at the top. It dims everything at once. Off: only the fader in the window counts.",
+        ));
+        if s.inputs.master_auto {
+            shared.master_ignored.store(false, Relaxed);
+        } else if shared.master_ignored.load(Relaxed) {
+            ui.colored_label(YELLOW, t(
+                "⚠ Die DAW bewegt „Master“ gerade – einschalten und speichern, damit das wirkt.",
+                "⚠ The DAW is moving \"Master\" – switch on and save for it to act.",
+            ));
+        }
     });
 
     // ---- tempo ----
@@ -9369,18 +9418,20 @@ fn inputs_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Ar
     let devices: Vec<String> = show.fixtures.iter().map(|f| f.name.clone()).collect();
     routing_section(ui, s, &seen, &groups, &devices, now_ms);
 
-    // ---- master dimmer from the DAW, then automation slots (Expert) – inside the DAW, not external ----
-    ui.add_space(6.0);
-    section(ui, t("Master-Dimmer per Automation", "Master dimmer by automation"), |ui| {
-        ui.checkbox(&mut s.inputs.master_auto, t("Master-Dimmer aus der DAW steuern", "Control the master dimmer from the DAW"));
-        hint(ui, t(
-            "Die DAW automatisiert dann den Parameter „Master“ – das ist der Master-Fader oben. Er dimmt alles gleichzeitig. Aus: Nur der Fader im Fenster zählt.",
-            "The DAW then automates the parameter \"Master\" – that's the master fader at the top. It dims everything at once. Off: only the fader in the window counts.",
-        ));
-    });
+    // ---- automation slots (Expert) – inside the DAW, not external ----
     if expert() {
         ui.add_space(6.0);
         automation_section(ui, show, params, shared, s, &groups);
+    } else {
+        // 2: slots set up in Expert keep acting – say so in Simple
+        let active = s.inputs.slots.iter().filter(|(n, sl)| **n <= s.inputs.slot_count && sl.target != config::SlotTarget::None).count();
+        if active > 0 {
+            ui.add_space(6.0);
+            ui.colored_label(YELLOW, tf!(
+                "{active} Automations-Slots sind eingerichtet und wirken – ansehen und ändern im Expert-Modus.",
+                "{active} automation slots are set up and act – see and change them in Expert mode.",
+            ));
+        }
     }
 
     if s.inputs.external {
@@ -9509,6 +9560,11 @@ fn automation_section(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, sha
                     r.request_restart();
                 }
             }
+        } else if GUI_ON_MAIN_THREAD && shared.reaper.get().is_some() {
+            ui.label(RichText::new(t(
+                "Neustart per Knopf geht nur mit genau einem MIDI2DMX auf dieser Spur – sonst das Plugin von Hand offline/online schalten.",
+                "Restart by button only works with exactly one MIDI2DMX on this track – otherwise take the plugin offline/online by hand.",
+            )).weak().small());
         }
         let devices: Vec<&config::PatchedFixture> = show.fixtures.iter().collect();
         let mut remove = None;
@@ -9579,8 +9635,15 @@ fn automation_section(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, sha
                     });
                 });
                 let v = shared.slot_vals.get((n - 1) as usize).map_or(shared::SLOT_UNSET, |x| x.load(Relaxed));
+                let moved = shared.slot_moved.get((n - 1) as usize).is_some_and(|m| m.load(Relaxed));
                 if v == shared::SLOT_UNSET || n > loaded {
                     ui.label(RichText::new("–").weak());
+                } else if !moved {
+                    helped(
+                        ui.label(RichText::new(t("– wartet", "– waiting")).weak()),
+                        "Wirkt erst, wenn die DAW den Slot bewegt – der Wert beim Laden zählt nicht.",
+                        "Only acts once the DAW moves the slot – the value at load time doesn't count.",
+                    );
                 } else {
                     ui.horizontal(|ui| {
                         let (r, _) = ui.allocate_exact_size(egui::vec2(70.0, 12.0), egui::Sense::hover());
@@ -9726,6 +9789,12 @@ fn routing_section(ui: &mut egui::Ui, s: &mut config::Settings, seen: &[crate::i
             "Eine Zeile pro Verbindung: Quelle → Ziel. Nur was hier steht, wirkt. Ziele sind Gruppen oder Geräte aus dem Patch (deren Helligkeit) oder eine MIDI-Note.",
             "One row per connection: source → target. Only what is here has an effect. Targets are groups or devices from the patch (their brightness) or a MIDI note.",
         ));
+        if !s.inputs.external {
+            ui.label(RichText::new(t(
+                "Externe Eingänge sind aus – nur Tempo-Zeilen wirken. Graue Zeilen warten auf „Externe Eingänge erlauben“.",
+                "External input is off – only tempo rows act. Grey rows wait for \"Allow external input\".",
+            )).weak().small());
+        }
         // what can be a source right now
         let mut sources: Vec<config::Source> = vec![config::Source::Tempo(1.0), config::Source::Tempo(2.0), config::Source::Tempo(0.0)];
         if s.inputs.external {

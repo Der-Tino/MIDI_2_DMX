@@ -1,6 +1,6 @@
 [package]
 name = "midi2dmx"
-version = "1.4.0-rc.4"
+version = "1.4.0-rc.5"
 edition = "2021"
 description = "MIDI notes → DMX (Art-Net, sACN, OSC, OLA, USB-DMX) as a CLAP/VST3 plugin"
 license = "GPL-3.0-or-later"
