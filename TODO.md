@@ -164,6 +164,49 @@ Note cheat sheet
       channel · note); device heading with DMX start address; no "·" between everything.
 - [ ] Window: every device in its own frame, clear columns (PDF works, same structure there).
 
+## rc.6 test results (2027-01-02)
+
+Bugs
+- [ ] **Tempo doesn't pulse** (Tempo ×¼ → device, One-Shot 120 ms, DAW tempo 138): nothing while
+      playing; one short flash when the transport stops. Check beat position from the host while
+      playing, pulse index, one-shot off, and whether notes/All-Notes-Off from the track override it.
+- [ ] **Symbols the fonts don't have** (font scan of all texts): 🥁 in front of trigger sources
+      ("☐ pöng"), ①②③ in the troubleshooting text. Replace; keep the scan as a test.
+- [ ] **Routing table:** the header (Source / Target / Mode / Strength) doesn't line up with the
+      columns.
+- [ ] **Automation slots without a target aren't saved** – keep added rows (reserved) even when
+      empty.
+- [ ] Packet rate jumped to ~300/s for a moment (Simple mode, routing present) – find out why.
+
+Trigger instance
+- [ ] Simple/Expert not switchable there (always Expert) + note "to change anything, go to the
+      main instance".
+
+Patch table
+- [ ] Drag handle at the front of the row, the fold arrow smaller.
+- [ ] Edit and Remove inside the table; Remove as a small ✕ / bin icon with hover text "Remove
+      from patch".
+
+Troubleshoot window
+- [ ] Far too wide (wider than an ultrawide): wrap text, block/table layout, a sensible size with
+      scroll bars; a visible close key, not only the ✕ in the corner.
+
+Setup assistant / fresh start
+- [ ] Assistant hard to find – a visible "Start assistant" key (Simple mode too), and an "Empty
+      patch" to start fresh.
+
+Header
+- [ ] Override lamp breaks the folded header layout.
+- [ ] Lock is missing in Simple mode – should be there.
+- [ ] **Autosave** (on by default): saves every change; a switch in the unfolded header (or in the
+      folded one instead of Simple/Expert) to try things without saving.
+
+Test list (artifact): add a "doesn't work" state besides done.
+
+Not tested yet (no hardware right now): MIDI devices, OSC/DMX input, external input switch, node
+search, changes only, sACN per channel. Works: master dimmer automation, Windows installer, mouse
+wheel (after reload), no double main instance seen again.
+
 ## Top priority: everything active is saved in the DAW project (asked 2027-01-02)
 
 Moving a project to another computer must give the identical show. Plugin state is saved by every
