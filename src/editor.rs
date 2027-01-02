@@ -2129,7 +2129,6 @@ fn diagnose(show: &Show, shared: &Shared, st: &UiState) -> Vec<DiagStep> {
             tf!(
                 "Die Noten kommen auf MIDI-Kanal {} – der ist keinem Universum zugeordnet. Im MIDI-Item den Kanal prüfen (REAPER: Item-Eigenschaften / Kanal-Filter) oder unter Eingänge den Kanal zuordnen.",
                 "The notes arrive on MIDI channel {} – it isn't mapped to a universe. Check the channel in the MIDI item (REAPER: item properties / channel filter) or map the channel under Inputs.",
-                ch + 1,
                 ch + 1
             ),
             Some(Tab::Inputs),
