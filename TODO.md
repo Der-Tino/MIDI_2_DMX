@@ -140,6 +140,25 @@ Patch
 Help
 - [ ] Help: hover tooltips like FabFilter's help hints (chosen) – coverage of all controls still growing
 
+## Top priority: everything active is saved in the DAW project (asked 2027-01-02)
+
+Moving a project to another computer must give the identical show. Plugin state is saved by every
+DAW the same way (VST3 getState/setState, CLAP state extension – nih-plug `#[persist]`), so this
+works in REAPER, Cubase, Live, Bitwig … alike; only when the project itself is saved.
+
+- [ ] **Snapshot in the project:** config.txt, the active patch, the own fixtures it uses (and
+      automation-slot / routing / input setup – all in config.txt) as one persisted field, updated
+      on every save in the plugin. The folder stays as it is (in addition, not instead).
+- [ ] **Version data:** revision counter, time, computer name, hash of the content and hash of the
+      version it was based on (so we can tell which side changed).
+- [ ] **Detection on load:** project snapshot vs. folder. Same → nothing. Different → a clear
+      notice: "This project carries a different version of patch X than this computer (saved on
+      <computer> at <time>)" with *Use the project's version* / *Keep this computer's* / *Decide
+      later*. Which side changed follows from the base hash. Missing folder (new laptop) → the
+      project's version is written into the folder.
+- [ ] **Expert:** "Remove the saved show from this project".
+- [ ] Later: **merge** (per device / per setting).
+
 ## rc.6 – CPU & stability for gigs (planned 2027-01-02)
 
 Rule: when it gets tight, throttle the window first, then the send rate – never the audio part.
