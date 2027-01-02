@@ -3,7 +3,7 @@
 > **MIDI₂DMX von Der-Tino** ist der neue Name von *MIDI ArtNet Bridge / DMX Bridge* (ab 1.3). Alte REAPER-Projekte laden es weiter; die alten `DMX Bridge.clap/.vst3` einmal löschen. Dein Konfig-Ordner zieht von selbst nach `Dokumente/Der-Tino/MIDI2DMX` um.
 
 
-# Tino MIDI₂DMX – MIDI → DMX als CLAP/VST3
+# MIDI₂DMX – MIDI → DMX als CLAP/VST3
 
 *[English version](README.md)*
 
@@ -27,13 +27,28 @@ die Werte direkt als **Art-Net** raus. Kein QLC+, kein virtuelles MIDI-Kabel, ke
 | REAPER (Windows, macOS, Linux) | CLAP, VST3 | **getestet** – hier läuft das Plugin live |
 | Cubase | VST3 | in der Testphase – sollte laufen, noch nicht bestätigt |
 | Ableton Live | VST3 | in der Testphase – sollte laufen, noch nicht bestätigt |
-| Logic Pro | Audio Unit | geplant (1.4) |
+| Logic Pro | Audio Unit | geplant |
 | andere (Bitwig, Studio One …) | CLAP, VST3 | ungetestet |
 
 Alles außerhalb von REAPER ist nach bestem Wissen und Gewissen geprüft, aber noch nicht auf der
 Bühne erprobt. Rückmeldungen aus anderen DAWs – ob es läuft oder nicht – gern als GitHub-Issue.
 
 ## Installation
+
+Zwei Wege, dasselbe Plugin:
+
+| | Installer | Portable ZIP |
+|---|---|---|
+| Für | die meisten | Bühnen-PCs ohne Admin-Rechte, mehrere Versionen parallel, USB-Stick mit allem drauf |
+| Aufwand | Doppelklick, CLAP/VST3 wählen, fertig | Dateien selbst in den Plugin-Ordner kopieren |
+| Update | neuen Installer starten | alte Dateien überschreiben |
+| Entfernen | *Apps* (Windows) / Deinstallier-Skript | Dateien löschen |
+| Admin-Rechte | ja (System-Plugin-Ordner) | nein, wenn du den Benutzer-Ordner nimmst |
+
+> **Vorab: Die Downloads sind nicht signiert.** MIDI2DMX ist ein privates Hobbyprojekt, und ein
+> Signatur-Zertifikat kostet jedes Jahr Geld. Deshalb warnen Windows und macOS einmal beim Start des
+> Installers (Details unten). Das ist bei unsignierter Software normal – achte nur darauf, dass die
+> Datei von der [offiziellen Releases-Seite](https://github.com/Der-Tino/MIDI_2_DMX/releases/latest) kommt.
 
 ### Der einfache Weg: Installer
 
@@ -45,11 +60,16 @@ Auf der [**Releases-Seite**](https://github.com/Der-Tino/MIDI_2_DMX/releases/lat
 | macOS | `MIDI2DMX-macos.pkg` | CLAP und VST3 nach `/Library/Audio/Plug-Ins` (unter *Anpassen* abwählbar) – kein `xattr` nötig |
 | Linux | `MIDI2DMX-linux.zip` → `./install.sh` | nach `~/.clap` und `~/.vst3` (`sudo ./install.sh --system` für alle Benutzer, `--uninstall` zum Entfernen) |
 
-Die Installer sind noch **nicht signiert** (das kostet jedes Jahr Geld). Deshalb fragt das System beim
-ersten Start einmal nach: Windows zeigt *„Der Computer wurde durch Windows geschützt“* → **Weitere
-Informationen → Trotzdem ausführen**. macOS meldet, dass es das Paket nicht prüfen kann →
-**Systemeinstellungen → Datenschutz & Sicherheit → Trotzdem öffnen**. Deine Patches in
-`Dokumente/Der-Tino/MIDI2DMX` bleiben beim Installieren und Deinstallieren unberührt.
+Weil die Installer **nicht signiert** sind, fragt das System beim ersten Start einmal nach:
+
+- **Windows:** *„Der Computer wurde durch Windows geschützt“* → **Weitere Informationen → Trotzdem
+  ausführen**. Danach die übliche Admin-Abfrage.
+- **macOS:** „kann nicht geöffnet werden, da Apple es nicht überprüfen kann“ → **Systemeinstellungen →
+  Datenschutz & Sicherheit → Trotzdem öffnen**, dann das Paket noch einmal öffnen.
+
+Eine Lizenz zum Abnicken zeigt der Installer nicht – MIDI2DMX ist freie Software unter der GPLv3, die
+Lizenzdateien werden mitinstalliert. Deine Patches in `Dokumente/Der-Tino/MIDI2DMX` bleiben beim
+Installieren und Deinstallieren unberührt.
 
 ### Von Hand (portable ZIP)
 
@@ -109,7 +129,7 @@ Dann **MIDI2DMX (Der-Tino)** auf die Licht-MIDI-Spur legen.
 Unter Windows ist es immer dieser Ordner im Benutzerprofil, auch wenn deine Dokumente
 mit OneDrive synchronisiert werden. Unter *Einstellungen* kannst du einen anderen Ordner wählen.
 
-**Update:** Neues Release laden und die alte Plugin-Datei überschreiben. Der Konfig-Ordner bleibt, wie er ist.
+**Update:** Neuen Installer starten – oder bei der ZIP die alten Plugin-Dateien überschreiben. Der Konfig-Ordner bleibt, wie er ist.
 Das Plugin sagt Bescheid, wenn es eine neue Version gibt – es fragt einmal am Tag bei GitHub nach
 und zeigt nur einen Link, heruntergeladen wird nichts. Unter *Einstellungen → Über* kannst du auch
 Beta-Versionen einschließen oder die Prüfung abschalten.

@@ -53,6 +53,8 @@ cat > "$W/res/conclusion.txt" <<TXT
 Done. Let your DAW rescan its plugins (REAPER: Settings → Plug-ins → Re-scan).
 Network output: macOS asks once whether your DAW may use the local network – allow it, or Art-Net/sACN won't get out.
 
+MIDI2DMX is free software under the GPLv3 – the licence files are in /Library/Application Support/Der-Tino/MIDI2DMX/licenses.
+
 Fertig. In der DAW die Plugin-Liste neu einlesen.
 Netzwerk-Ausgabe: macOS fragt einmal, ob die DAW das lokale Netzwerk nutzen darf – erlauben, sonst kommt kein Art-Net/sACN raus.
 TXT
@@ -62,7 +64,6 @@ cat > "$W/dist.xml" <<XML
 <installer-gui-script minSpecVersion="2">
   <title>MIDI2DMX $VER</title>
   <welcome file="welcome.txt" mime-type="text/plain"/>
-  <license file="LICENSE.txt" mime-type="text/plain"/>
   <conclusion file="conclusion.txt" mime-type="text/plain"/>
   <options customize="allow" require-scripts="false" hostArchitectures="x86_64,arm64"/>
   <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>

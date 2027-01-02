@@ -3,7 +3,7 @@
 > **MIDI₂DMX by Der-Tino** is the new name of *MIDI ArtNet Bridge / DMX Bridge* (since 1.3). Old REAPER projects keep loading it; delete the old `DMX Bridge.clap/.vst3` once. Your config folder moves by itself to `Documents/Der-Tino/MIDI2DMX`.
 
 
-# Tino MIDI₂DMX – MIDI → DMX as a CLAP/VST3 plugin
+# MIDI₂DMX – MIDI → DMX as a CLAP/VST3 plugin
 
 *[Deutsche Version](README.de.md)*
 
@@ -27,13 +27,28 @@ plugin sends it straight out as **Art-Net**. No QLC+, no virtual MIDI cable, no 
 | REAPER (Windows, macOS, Linux) | CLAP, VST3 | **tested** – this is where the plugin is used live |
 | Cubase | VST3 | in testing – should work, not yet confirmed |
 | Ableton Live | VST3 | in testing – should work, not yet confirmed |
-| Logic Pro | Audio Unit | planned (1.4) |
+| Logic Pro | Audio Unit | planned |
 | others (Bitwig, Studio One …) | CLAP, VST3 | untested |
 
 Everything outside REAPER is checked to the best of our knowledge, but not yet proven on stage.
 Reports from other DAWs – working or not – are very welcome as a GitHub issue.
 
 ## Installation
+
+Two ways, same plugin:
+
+| | Installer | Portable ZIP |
+|---|---|---|
+| For | most people | stage PCs without admin rights, keeping several versions, a USB stick with everything |
+| Effort | double-click, pick CLAP/VST3, done | copy the files into the plugin folder yourself |
+| Updating | run the new installer | overwrite the old files |
+| Removing | *Apps* (Windows) / uninstall script | delete the files |
+| Admin rights | yes (system plugin folders) | no, if you use the user folder |
+
+> **Heads-up: the downloads are not signed.** MIDI2DMX is a private hobby project, and a signing
+> certificate costs money every year. So Windows and macOS warn once when you start the installer
+> (details below). That is normal for unsigned software – just make sure the file comes from the
+> [official Releases page](https://github.com/Der-Tino/MIDI_2_DMX/releases/latest).
 
 ### The easy way: installer
 
@@ -45,10 +60,15 @@ From the [**Releases page**](https://github.com/Der-Tino/MIDI_2_DMX/releases/lat
 | macOS | `MIDI2DMX-macos.pkg` | CLAP and VST3 into `/Library/Audio/Plug-Ins` (*Customize* lets you untick one) – no `xattr` step needed |
 | Linux | `MIDI2DMX-linux.zip` → `./install.sh` | into `~/.clap` and `~/.vst3` (`sudo ./install.sh --system` for all users, `--uninstall` to remove) |
 
-The installers are **not signed** yet (that costs money every year). So the first start asks once:
-Windows shows *"Windows protected your PC"* → **More info → Run anyway**. macOS says it can't check the
-package → **System Settings → Privacy & Security → Open Anyway**. Your patches in
-`Documents/Der-Tino/MIDI2DMX` are never touched by installing or uninstalling.
+Because the installers are **not signed**, the first start asks once:
+
+- **Windows:** *"Windows protected your PC"* → **More info → Run anyway**. Then the usual admin prompt.
+- **macOS:** "can't be opened because Apple cannot check it" → **System Settings → Privacy & Security →
+  Open Anyway**, then open the package again.
+
+The installer shows no licence to accept – MIDI2DMX is free software under the GPLv3, and the licence
+files are installed next to it. Your patches in `Documents/Der-Tino/MIDI2DMX` are never touched by
+installing or uninstalling.
 
 ### By hand (portable ZIP)
 
@@ -107,7 +127,7 @@ Then add **MIDI2DMX (Der-Tino)** to your light MIDI track.
 On Windows it is always this folder in your user profile, even if your Documents
 folder is synced to OneDrive. You can pick another folder under *Settings*.
 
-**Updating:** download the new release and overwrite the old plugin file. Your
+**Updating:** run the new installer, or with the ZIP overwrite the old plugin files. Your
 configuration folder stays untouched. The plugin tells you when a new version is out – it
 asks GitHub once a day and only shows a link, nothing is downloaded. Under
 *Settings → About* you can include beta versions or switch the check off.

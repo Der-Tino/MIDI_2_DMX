@@ -21,7 +21,7 @@ Only what changed for users – beta-to-beta back-and-forth is left out.
 - **Master dimmer by automation (rc.5):** Inputs → "Control the master dimmer from the DAW"
   switches on the DAW parameter "Master" (off by default – switch it on if your project automates
   the master). Automation slots are Expert now; fresh installs start without slots.
-- **Windows installer (rc.6):** no licence page to accept (GPLv3 needs no consent to use it –
+- **Installers (rc.6):** no licence page to accept (Windows and macOS) (GPLv3 needs no consent to use it –
   the licence is in the install folder), own images instead of the default box, language picked
   from the system.
 - **Fewer riddles (rc.5):** Live shows when an automation dimmer holds light down ("Dimmed by
