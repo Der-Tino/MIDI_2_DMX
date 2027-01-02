@@ -645,8 +645,11 @@ pub struct Router {
     off_at: Vec<u64>,
     /// tempo: index of the last pulse
     pulse: Vec<i64>,
-    /// fixed tempo: own beat clock
+    /// fixed tempo: own beat clock (also when the host plays but gives no beat position)
     beats: f64,
+    /// last beat position from the host and when it last moved (ms)
+    host_beats: f64,
+    host_moved_ms: u64,
     last_ms: u64,
     external: bool,
 }
@@ -794,7 +797,20 @@ impl Router {
                 self.beats += dt.min(0.5) * b as f64 / 60.0;
                 (self.beats, true)
             }
-            None => (f64::from_bits(shared.beat_bits.load(Relaxed)), shared.transport_playing.load(Relaxed)),
+            None => {
+                let hb = f64::from_bits(shared.beat_bits.load(Relaxed));
+                let playing = shared.transport_playing.load(Relaxed);
+                if hb != self.host_beats {
+                    self.host_beats = hb;
+                    self.host_moved_ms = now;
+                    self.beats = hb;
+                } else if playing && now.saturating_sub(self.host_moved_ms) > 250 {
+                    // playing, but the position stands still: the host doesn't report it – count
+                    // the beats ourselves at the host's tempo
+                    self.beats += dt.min(0.5) * bpm(shared, None).unwrap_or(120.0) as f64 / 60.0;
+                }
+                (self.beats, playing)
+            }
         };
         let bpm = bpm(shared, fixed_bpm).unwrap_or(120.0) as f64;
         let num = (shared.time_sig.load(Relaxed) >> 8).clamp(1, 32) as f64;

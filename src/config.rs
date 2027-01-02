@@ -3182,10 +3182,9 @@ pub fn write_config(dir: &Path, s: &Settings) -> Result<(), String> {
     ));
     out.push_str(&format!("master_automation = {}\n", if s.inputs.master_auto { t("an", "on") } else { t("aus", "off") }));
     out.push_str(&format!("automation_slots = {}\n", s.inputs.slot_count));
+    // every row is kept, empty ones too: they reserve the slot
     for (n, sl) in &s.inputs.slots {
-        if !sl.name.trim().is_empty() || sl.target != SlotTarget::None {
-            out.push_str(&format!("slot {n} = {}\n", sl.to_text()));
-        }
+        out.push_str(&format!("slot {n} = {}\n", sl.to_text()));
     }
     if !s.inputs.wires.is_empty() {
         out.push_str(t(
