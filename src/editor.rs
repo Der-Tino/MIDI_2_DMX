@@ -2100,15 +2100,15 @@ fn diagnose(show: &Show, shared: &Shared, st: &UiState) -> Vec<DiagStep> {
         tf!("MIDI kommt an ({n} Nachrichten)", "MIDI arrives ({n} messages)"),
         t(
             "Noch kein MIDI angekommen. So kommt MIDI ins Plugin (REAPER): \
-             ① MIDI-Items auf derselben Spur wie das Plugin – Spur nicht stumm, Transport läuft. \
-             ② MIDI von einer anderen Spur: dort einen Send auf die Plugin-Spur mit „MIDI: All“ (Audio darf aus). \
-             ③ Live von einem Keyboard/Controller: Spur scharf schalten (Aufnahme) und Input-Monitoring an, MIDI-Eingang gewählt. \
-             Andere DAWs: Das Plugin muss als Instrument/MIDI-Effekt MIDI bekommen.",
+             \n1) MIDI-Items auf derselben Spur wie das Plugin – Spur nicht stumm, Transport läuft. \
+             \n2) MIDI von einer anderen Spur: dort einen Send auf die Plugin-Spur mit „MIDI: All“ (Audio darf aus). \
+             \n3) Live von einem Keyboard/Controller: Spur scharf schalten (Aufnahme) und Input-Monitoring an, MIDI-Eingang gewählt. \
+             \nAndere DAWs: Das Plugin muss als Instrument/MIDI-Effekt MIDI bekommen.",
             "No MIDI has arrived yet. How MIDI gets into the plugin (REAPER): \
-             ① MIDI items on the same track as the plugin – track not muted, transport running. \
-             ② MIDI from another track: a send from there to the plugin track with \"MIDI: All\" (audio may be off). \
-             ③ Live from a keyboard/controller: arm the track for recording and switch on input monitoring, MIDI input selected. \
-             Other DAWs: the plugin has to get MIDI as an instrument / MIDI effect.",
+             \n1) MIDI items on the same track as the plugin – track not muted, transport running. \
+             \n2) MIDI from another track: a send from there to the plugin track with \"MIDI: All\" (audio may be off). \
+             \n3) Live from a keyboard/controller: arm the track for recording and switch on input monitoring, MIDI input selected. \
+             \nOther DAWs: the plugin has to get MIDI as an instrument / MIDI effect.",
         )
         .into(),
         None,
@@ -9836,7 +9836,7 @@ fn source_label(src: &config::Source, seen: &[crate::inputs::SourceSeen]) -> Str
     match src {
         config::Source::Trigger { id, name } => {
             let now = seen.iter().find(|x| &x.id == id).map_or(name.as_str(), |x| x.name.as_str());
-            format!("🥁 {now}")
+            format!("Trigger: {now}")
         }
         config::Source::OwnAudio => t("Audio dieser Spur", "Audio of this track").into(),
         config::Source::Tempo(f) if *f <= 0.0 => t("Tempo: jeder Takt", "Tempo: every bar").into(),
@@ -9897,10 +9897,10 @@ fn routing_section(ui: &mut egui::Ui, s: &mut config::Settings, seen: &[crate::i
                 ui.end_row();
             }
             for (i, w) in s.inputs.wires.iter_mut().enumerate() {
-                ui.push_id(("wire", i), |ui| {
+                {
                     ui.horizontal(|ui| {
                         let inactive = !s.inputs.external && !matches!(w.src, config::Source::Tempo(_));
-                        skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("src").icon(skin::combo_icon)
+                        skin::keyed(ui, |ui| egui::ComboBox::from_id_salt(("src", i)).icon(skin::combo_icon)
                             .selected_text(RichText::new(source_label(&w.src, seen)).color(if inactive { Color32::from_gray(120) } else { Color32::from_gray(230) }))
                             .width(190.0)
                             .show_ui(ui, |ui| {
@@ -9937,7 +9937,7 @@ fn routing_section(ui: &mut egui::Ui, s: &mut config::Settings, seen: &[crate::i
                     ui.label("→");
                     ui.horizontal(|ui| {
                         let midi_ok = matches!(w.src, config::Source::MidiDevice { .. } | config::Source::Osc { .. });
-                        skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("dst").icon(skin::combo_icon)
+                        skin::keyed(ui, |ui| egui::ComboBox::from_id_salt(("dst", i)).icon(skin::combo_icon)
                             .selected_text(target_label(&w.dst))
                             .width(170.0)
                             .show_ui(ui, |ui| {
@@ -9972,7 +9972,7 @@ fn routing_section(ui: &mut egui::Ui, s: &mut config::Settings, seen: &[crate::i
                             config::HitMode::Latch => 2,
                         };
                         let mut k = kind;
-                        skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("mode").icon(skin::combo_icon)
+                        skin::keyed(ui, |ui| egui::ComboBox::from_id_salt(("mode", i)).icon(skin::combo_icon)
                             .selected_text(["Momentary", "One-Shot", "Latch"][k as usize])
                             .width(100.0)
                             .show_ui(ui, |ui| {
@@ -9993,7 +9993,7 @@ fn routing_section(ui: &mut egui::Ui, s: &mut config::Settings, seen: &[crate::i
                     });
                     ui.horizontal(|ui| {
                         let mut fixed = w.level.is_some();
-                        skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("lvl").icon(skin::combo_icon)
+                        skin::keyed(ui, |ui| egui::ComboBox::from_id_salt(("lvl", i)).icon(skin::combo_icon)
                             .selected_text(if fixed { t("fest", "fixed") } else { t("nach Stärke", "by strength") })
                             .width(90.0)
                             .show_ui(ui, |ui| {
@@ -10012,7 +10012,7 @@ fn routing_section(ui: &mut egui::Ui, s: &mut config::Settings, seen: &[crate::i
                     if ui.add(skin::Key::new(RichText::new("×").size(16.0)).small().min_size(egui::vec2(28.0, 22.0))).on_hover_text(t("Zeile entfernen", "Remove row")).clicked() {
                         remove = Some(i);
                     }
-                });
+                }
                 ui.end_row();
             }
         });
@@ -10910,4 +10910,43 @@ fn nodes_panel(
         .weak()
         .small(),
     );
+}
+
+#[cfg(test)]
+mod glyph_tests {
+    use super::egui;
+
+    /// Every character in the texts must exist in the fonts the window uses – otherwise egui
+    /// draws an empty box (as with 🥁 and ①②③ in rc.6)
+    #[test]
+    fn all_text_characters_have_a_glyph() {
+        let ctx = egui::Context::default();
+        let mut fonts = egui::FontDefinitions::default();
+        if let Some(list) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
+            list.push("Hack".to_owned());
+        }
+        ctx.set_fonts(fonts);
+        let _ = ctx.run(egui::RawInput::default(), |_| {});
+        let font = egui::FontId::proportional(14.0);
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/src");
+        let mut missing = Vec::new();
+        for entry in std::fs::read_dir(dir).expect("src folder") {
+            let path = entry.expect("entry").path();
+            if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).expect("source");
+            for (ln, line) in text.lines().enumerate() {
+                if line.trim_start().starts_with("//") {
+                    continue;
+                }
+                for c in line.chars().filter(|c| !c.is_ascii() && !c.is_whitespace()) {
+                    if !ctx.fonts(|f| f.has_glyph(&font, c)) {
+                        missing.push(format!("{}:{} {c:?} U+{:04X}", path.display(), ln + 1, c as u32));
+                    }
+                }
+            }
+        }
+        assert!(missing.is_empty(), "characters without a glyph:\n{}", missing.join("\n"));
+    }
 }

@@ -840,6 +840,30 @@ mod tests {
     }
 
     #[test]
+    fn tempo_pulse_lights_the_device() {
+        let (dir, mut show, sh, b) = bridge("tempo", "PAR | generic_par_rgb | 0 | 1\n");
+        show.inputs.wires.push(crate::config::Wire {
+            src: crate::config::Source::Tempo(1.0),
+            dst: crate::config::Target::Device("PAR".into()),
+            mode: crate::config::HitMode::OneShot(5000),
+            level: Some(100),
+        });
+        let mut r = crate::inputs::Router::default();
+        r.load(&show, &sh);
+        sh.tempo_bits.store(120.0f32.to_bits(), Relaxed);
+        sh.transport_playing.store(true, Relaxed);
+        // first position: no pulse in the middle of a beat
+        sh.beat_bits.store(0.5f64.to_bits(), Relaxed);
+        r.tick(&sh, None);
+        assert_eq!(sh.raw_value(b, 0), 0);
+        // next beat: the device's brightness goes up
+        sh.beat_bits.store(1.1f64.to_bits(), Relaxed);
+        r.tick(&sh, None);
+        assert_eq!(sh.raw_value(b, 0), 255, "tempo pulse reaches the red channel");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn velocity_becomes_dmx_value() {
         assert_eq!(to_dmx(0.0), 0);
         assert_eq!(to_dmx(0.5), 128);
