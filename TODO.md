@@ -162,6 +162,11 @@ Rule: when it gets tight, throttle the window first, then the send rate – neve
 ### Installer
 - [x] Windows: no click-through licence page (GPL note on the finished page), own header/side
       image instead of Inno's box, language from the system (dialog only if neither DE nor EN).
+- [ ] **Plugin still loaded in a DAW** (seen in rc.6): Windows setup stops with "DeleteFile failed;
+      code 5. Access is denied" on MIDI2DMX.clap – Inno's close-apps check didn't catch REAPER.
+      Instead: check before copying whether the .clap/.vst3 is locked and say it plainly
+      ("MIDI2DMX is still open in another program, e.g. REAPER – close it, then Try again"),
+      in DE/EN. Same check for the macOS pkg if possible.
 - [ ] **Code signing** (SmartScreen "Windows protected your PC"): apply at SignPath Foundation
       (free for open source) or similar; macOS notarisation (Apple Developer, 99 $/year).
 
