@@ -140,6 +140,20 @@ Patch
 Help
 - [ ] Help: hover tooltips like FabFilter's help hints (chosen) – coverage of all controls still growing
 
+## rc.6 – CPU & stability for gigs (planned 2027-01-02)
+
+Rule: when it gets tight, throttle the window first, then the send rate – never the audio part.
+
+- [ ] **Load display** (Expert + troubleshooting): time per send loop, window frames per second,
+      REAPER xruns if available. Then measure on the gig laptop: window open on Live vs closed.
+- [ ] **Gig mode:** editing locked, window redraws rarely (5–10 fps) without animation or as a
+      slim status view (output ok, MIDI arriving, master); node search, monitor etc. stay off.
+- [ ] **Watchdog:** the plugin times its send loop and window; if it gets tight, the window draws
+      less often, then the send rate drops (e.g. 40 → 20 fps), with a hint in the window.
+- [ ] **REAPER xruns:** check whether the API exposes the underrun counter (GetUnderrunTime?);
+      if so, react to dropouts: throttle the window at once and warn.
+- [ ] **Sender wakes only when due** instead of every 2 ms.
+
 ## Priority (2026-12-30)
 
 1. **rc.3 feedback** (comes next)
