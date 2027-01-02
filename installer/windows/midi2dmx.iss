@@ -31,7 +31,11 @@ ArchitecturesInstallIn64BitMode=x64compatible
 SetupIconFile=assets\installer\PlugIn.ico
 UninstallDisplayIcon={app}\PlugIn.ico
 UninstallDisplayName=MIDI2DMX (CLAP/VST3)
-LicenseFile=LICENSE
+; GPLv3 is no contract to accept for using the software – no click-through page; the licence
+; files go next to the uninstaller and the finished page says where
+ShowLanguageDialog=auto
+WizardImageFile=assets\installer\wizard-large-1x.bmp,assets\installer\wizard-large-2x.bmp
+WizardSmallImageFile=assets\installer\wizard-small-55.bmp,assets\installer\wizard-small-110.bmp,assets\installer\wizard-small-138.bmp
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
@@ -82,7 +86,7 @@ Name: "{autoprograms}\MIDI2DMX\MIDI2DMX on GitHub"; Filename: "https://github.co
 Name: "{autoprograms}\MIDI2DMX\Uninstall MIDI2DMX"; Filename: "{uninstallexe}"
 
 [Messages]
-de.FinishedLabelNoIcons=MIDI2DMX ist installiert. In der DAW die Plugin-Liste neu einlesen (REAPER: Optionen → Einstellungen → Plug-ins → Erneut scannen).
-en.FinishedLabelNoIcons=MIDI2DMX is installed. Let your DAW rescan its plugins (REAPER: Options → Preferences → Plug-ins → Re-scan).
-de.FinishedLabel=MIDI2DMX ist installiert. In der DAW die Plugin-Liste neu einlesen (REAPER: Optionen → Einstellungen → Plug-ins → Erneut scannen).
-en.FinishedLabel=MIDI2DMX is installed. Let your DAW rescan its plugins (REAPER: Options → Preferences → Plug-ins → Re-scan).
+de.FinishedLabelNoIcons=MIDI2DMX ist installiert. In der DAW die Plugin-Liste neu einlesen (REAPER: Optionen → Einstellungen → Plug-ins → Erneut scannen).%n%nMIDI2DMX ist freie Software unter der GPLv3 – die Lizenz liegt im Installationsordner (Ordner licenses).
+en.FinishedLabelNoIcons=MIDI2DMX is installed. Let your DAW rescan its plugins (REAPER: Options → Preferences → Plug-ins → Re-scan).%n%nMIDI2DMX is free software under the GPLv3 – the licence is in the install folder (folder licenses).
+de.FinishedLabel=MIDI2DMX ist installiert. In der DAW die Plugin-Liste neu einlesen (REAPER: Optionen → Einstellungen → Plug-ins → Erneut scannen).%n%nMIDI2DMX ist freie Software unter der GPLv3 – die Lizenz liegt im Installationsordner (Ordner licenses).
+en.FinishedLabel=MIDI2DMX is installed. Let your DAW rescan its plugins (REAPER: Options → Preferences → Plug-ins → Re-scan).%n%nMIDI2DMX is free software under the GPLv3 – the licence is in the install folder (folder licenses).

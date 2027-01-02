@@ -154,6 +154,12 @@ Rule: when it gets tight, throttle the window first, then the send rate – neve
       if so, react to dropouts: throttle the window at once and warn.
 - [ ] **Sender wakes only when due** instead of every 2 ms.
 
+### Installer
+- [x] Windows: no click-through licence page (GPL note on the finished page), own header/side
+      image instead of Inno's box, language from the system (dialog only if neither DE nor EN).
+- [ ] **Code signing** (SmartScreen "Windows protected your PC"): apply at SignPath Foundation
+      (free for open source) or similar; macOS notarisation (Apple Developer, 99 $/year).
+
 ## Priority (2026-12-30)
 
 1. **rc.3 feedback** (comes next)
