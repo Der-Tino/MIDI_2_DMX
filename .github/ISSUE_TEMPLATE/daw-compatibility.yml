@@ -1,0 +1,41 @@
+name: DAW compatibility report
+description: Report whether MIDI2DMX runs in your DAW
+title: "[DAW] "
+labels: ["daw-compatibility"]
+body:
+  - type: input
+    id: daw
+    attributes:
+      label: DAW and version
+      placeholder: e.g. Ableton Live 12.1
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      placeholder: e.g. Windows 11, macOS 14, Ubuntu 24.04
+    validations:
+      required: true
+  - type: dropdown
+    id: format
+    attributes:
+      label: Plugin format
+      options: [CLAP, VST3]
+    validations:
+      required: true
+  - type: dropdown
+    id: works
+    attributes:
+      label: Result
+      options:
+        - Works fully
+        - Works with issues
+        - Does not load or crashes
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: Anything odd, steps to reproduce, screenshots
