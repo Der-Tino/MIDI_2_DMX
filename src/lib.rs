@@ -1,9 +1,8 @@
-//! Tino MIDI2DMX (formerly MIDI ArtNet Bridge) – MIDI-Noten in Reaper direkt als DMX über Art-Net.
+//! MIDI2DMX – MIDI-Noten aus der DAW direkt als DMX (Art-Net, sACN, OSC, OLA, USB-DMX).
 //!
 //! MIDI-Kanal → Universum + Block (je 128 Slots, wie die X32-Input-Blocks)
 //! Note n      → Slot n im Block
 //! Velocity    → DMX-Wert (1–127 → 2–255), Note-Off → Ruhewert
-//! CC n        → Slot n, Wert dauerhaft (für Fades per CC-Lane)
 //! Poly-AT     → Wert einer gehaltenen Note ändern
 
 use nih_plug::prelude::*;

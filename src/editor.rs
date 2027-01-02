@@ -9263,8 +9263,8 @@ fn settings_help(ui: &mut egui::Ui, show: &Show) {
                       "• 16 MIDI-Kanäle × 128 Noten = 2048 DMX-Kanäle = höchstens 4 volle Universen pro Plugin. Mehr: ein zweites Plugin auf einer anderen Spur.",
                       "• 16 MIDI channels × 128 notes = 2048 DMX channels = at most 4 full universes per plugin. More: a second plugin on another track.");
                     p(ui,
-                      "• Velocity hat nur 128 Stufen: DMX-Werte gehen in 2er-Schritten. Feiner und für Fades: MIDI-CC (CC-Nummer = Note) oder Poly-Aftertouch.",
-                      "• Velocity has only 128 steps: DMX values move in steps of 2. Finer and for fades: MIDI CC (CC number = note) or poly aftertouch.");
+                      "• Velocity und Poly-Aftertouch haben je 128 Stufen: DMX-Werte gehen in 2er-Schritten. Fades: Poly-Aftertouch auf der gehaltenen Note.",
+                      "• Velocity and poly aftertouch have 128 steps each: DMX values move in steps of 2. Fades: poly aftertouch on the held note.");
                     p(ui,
                       "• Eigene MIDI-Noten (Patch ▸ „Eigene Belegung“) legen einzelne Kanäle auf eine andere Note – die Note steuert dann nur noch diesen Kanal.",
                       "• Custom MIDI notes (patch ▸ “Custom notes”) put single channels on another note – that note then drives only this channel.");
@@ -9427,6 +9427,7 @@ fn inputs_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Ar
             "Poly Aftertouch ändert den Wert einer gehaltenen Note: im MIDI-Editor die Lane „Poly Aftertouch“ wählen und für die Note eine Kurve zeichnen.",
             "Poly aftertouch changes the value of a held note: pick the \"Poly Aftertouch\" lane in the MIDI editor and draw a curve for the note.",
         );
+        aftertouch_help(ui);
     });
 
     // ---- master dimmer from the DAW – the automation a beginner needs ----
@@ -10276,6 +10277,47 @@ fn midi_map_section(ui: &mut egui::Ui, s: &mut config::Settings) {
                 }
             });
         });
+}
+
+/// "?" next to the aftertouch switch: how to draw poly aftertouch in the common DAWs
+fn aftertouch_help(ui: &mut egui::Ui) {
+    skin::keyed(ui, |ui| {
+        ui.menu_button(" ? ", |ui| {
+            ui.set_max_width(480.0);
+            ui.label(RichText::new(t("Fades mit Poly-Aftertouch", "Fades with poly aftertouch")).strong());
+            ui.label(t(
+                "Note halten, ihren Wert per Poly-Aftertouch verändern: Die Lampe blendet, ohne neue Noten. Das ist der vorgesehene Weg für Fades.",
+                "Hold a note and change its value with poly aftertouch: the lamp fades without new notes. This is the intended way for fades.",
+            ));
+            ui.add_space(6.0);
+            let daw = |ui: &mut egui::Ui, name: &str, de: &'static str, en: &'static str| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(name).strong());
+                    ui.label(t(de, en));
+                });
+            };
+            daw(ui, "REAPER",
+                "MIDI-Editor → unten die Lane auf „Poly Aftertouch“ stellen → Note anklicken → Kurve für diese Note zeichnen. (getestet)",
+                "MIDI editor → set the lane at the bottom to \"Poly Aftertouch\" → click the note → draw the curve for that note. (tested)");
+            daw(ui, "Cubase",
+                "Key-Editor → Controller-Lane „Poly Pressure“ hinzufügen → Note wählen → Kurve zeichnen. (ungetestet)",
+                "Key Editor → add a controller lane \"Poly Pressure\" → pick the note → draw the curve. (untested)");
+            daw(ui, "Bitwig",
+                "Note-Editor → Expressions → „Pressure“ (Druck) der Note zeichnen. (ungetestet)",
+                "Note editor → expressions → draw the note's \"Pressure\". (untested)");
+            daw(ui, "Studio One",
+                "Editor → Note-Controller-Lane „Pressure“ (je nach Version). (ungetestet)",
+                "Editor → note controller lane \"Pressure\" (depends on the version). (untested)");
+            daw(ui, "Ableton Live",
+                "Nach unserem Stand kein Poly-Aftertouch zum Zeichnen (nur MPE). Dort Fades über Velocity-Stufen oder einen Automations-Slot (Expert).",
+                "As far as we know no poly aftertouch to draw (MPE only). There: fades with velocity steps or an automation slot (Expert).");
+            ui.add_space(6.0);
+            ui.label(RichText::new(t(
+                "Aus: Aftertouch wird ignoriert, die Note behält ihre Velocity.",
+                "Off: aftertouch is ignored, the note keeps its velocity.",
+            )).weak().small());
+        })
+    });
 }
 
 /// Save / discard the working copy of config.txt (Settings and Inputs tab)
