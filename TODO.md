@@ -140,6 +140,30 @@ Patch
 Help
 - [ ] Help: hover tooltips like FabFilter's help hints (chosen) – coverage of all controls still growing
 
+## rc.6 feedback (collected 2027-01-02)
+
+Header
+- [ ] Folded header: keep "pkt/s"; unfolded header: "packets/s" / "Pakete/s" written out.
+- [ ] OUT block as wide as the MASTER block; the OUT field always as wide as its longest text.
+- [ ] No "·" as separator in status texts – "Sending: 77 packets/s" (version line may keep it).
+- [ ] Logo block: logo a bit bigger, "ART-NET · sACN · USB-DMX" under it, version on its own line
+      below – one block about as high as the controls on the right, not wider than the logo.
+- [ ] Top row: Simple/Expert and Size only in the unfolded header; folded: a small ⚙ menu with
+      Size and Simple/Expert; "?" always visible. (Alternative discussed: Expert switch in Settings.)
+- [ ] Default window size: everything is pushed down by the top row – check the layout.
+
+Help
+- [ ] "Terms" list: can't scroll, content cut off → its own small window like the fixture window
+      (closable, scrollable); rename to "Glossary" / "Begriffe".
+
+Updates
+- [ ] Next to "Check for updates on startup" a checkbox "Tell me about betas" (RCs and betas).
+
+Note cheat sheet
+- [ ] Title "MIDI note cheat sheet"; a header row explaining the columns (device channel · MIDI
+      channel · note); device heading with DMX start address; no "·" between everything.
+- [ ] Window: every device in its own frame, clear columns (PDF works, same structure there).
+
 ## Top priority: everything active is saved in the DAW project (asked 2027-01-02)
 
 Moving a project to another computer must give the identical show. Plugin state is saved by every
