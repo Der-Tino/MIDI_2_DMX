@@ -21,6 +21,15 @@ Only what changed for users – beta-to-beta back-and-forth is left out.
 - **Master dimmer by automation (rc.5):** Inputs → "Control the master dimmer from the DAW"
   switches on the DAW parameter "Master" (off by default – switch it on if your project automates
   the master). Automation slots are Expert now; fresh installs start without slots.
+- **Simple mode, tidier (rc.6):** Simple turns routing, tempo, external input and audio trigger
+  instances off (set up and used in Expert); only universe 0 is sent in a fresh setup, universe 1 is
+  prepared but off; universes that aren't sent show grey in the MIDI mapping. Save block always at
+  the top with an outline; Inputs and Settings each mark their own unsaved changes; drop-down
+  arrows always point down; "pkt/s" in the header; About shows just the version.
+- **Troubleshooting explains MIDI routing (rc.6):** how MIDI gets into the plugin, notes on an
+  unmapped channel, a universe that isn't sent.
+- **Aftertouch help (rc.6):** "?" next to the switch – how to draw poly aftertouch in REAPER,
+  Cubase, Bitwig, Studio One, and what to do in DAWs without it (master dimmer / automation slots).
 - **Installers (rc.6):** no licence page to accept (Windows and macOS) (GPLv3 needs no consent to use it –
   the licence is in the install folder), own images instead of the default box, language picked
   from the system.
