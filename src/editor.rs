@@ -10290,7 +10290,7 @@ fn aftertouch_help(ui: &mut egui::Ui) {
                 "Hold a note and change its value with poly aftertouch: the lamp fades without new notes. This is the intended way for fades.",
             ));
             ui.add_space(6.0);
-            let daw = |ui: &mut egui::Ui, name: &str, de: &str, en: &str| {
+            let daw = |ui: &mut egui::Ui, name: &str, de: &'static str, en: &'static str| {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(RichText::new(name).strong());
                     ui.label(t(de, en));
