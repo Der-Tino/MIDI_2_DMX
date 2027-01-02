@@ -10309,8 +10309,16 @@ fn aftertouch_help(ui: &mut egui::Ui) {
                 "Editor → Note-Controller-Lane „Pressure“ (je nach Version). (ungetestet)",
                 "Editor → note controller lane \"Pressure\" (depends on the version). (untested)");
             daw(ui, "Ableton Live",
-                "Nach unserem Stand kein Poly-Aftertouch zum Zeichnen (nur MPE). Dort Fades über Velocity-Stufen oder einen Automations-Slot (Expert).",
-                "As far as we know no poly aftertouch to draw (MPE only). There: fades with velocity steps or an automation slot (Expert).");
+                "Nach unserem Stand kein Poly-Aftertouch zum Zeichnen (nur MPE) – siehe unten.",
+                "As far as we know no poly aftertouch to draw (MPE only) – see below.");
+            ui.add_space(6.0);
+            ui.label(RichText::new(t("DAW ohne Poly-Aftertouch?", "DAW without poly aftertouch?")).strong());
+            ui.label(t(
+                "Fades gehen auch über Automationsspuren: Den Master-Dimmer automatisieren (Eingänge → „Master-Dimmer aus der DAW steuern“). \
+                 Im Expert-Modus zusätzlich Automations-Slots: Gruppen-Dimmer, Geräte-Dimmer oder ein einzelner Kanal – jeder ist ein Parameter, den die DAW automatisieren kann.",
+                "Fades also work with automation lanes: automate the master dimmer (Inputs → \"Control the master dimmer from the DAW\"). \
+                 In Expert mode there are automation slots too: group dimmer, device dimmer or a single channel – each one is a parameter the DAW can automate.",
+            ));
             ui.add_space(6.0);
             ui.label(RichText::new(t(
                 "Aus: Aftertouch wird ignoriert, die Note behält ihre Velocity.",

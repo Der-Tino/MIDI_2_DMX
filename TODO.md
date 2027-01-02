@@ -154,6 +154,11 @@ Rule: when it gets tight, throttle the window first, then the send rate – neve
       if so, react to dropouts: throttle the window at once and warn.
 - [ ] **Sender wakes only when due** instead of every 2 ms.
 
+### Watch
+- [ ] **Mouse wheel stops scrolling** (rc.5, Windows/REAPER): clicking into the window doesn't help,
+      closing and reopening the plugin window does. Seen after updating the plugin without
+      re-adding it in REAPER – maybe focus / window state after the update. Watch whether it comes back.
+
 ### Installer
 - [x] Windows: no click-through licence page (GPL note on the finished page), own header/side
       image instead of Inno's box, language from the system (dialog only if neither DE nor EN).
