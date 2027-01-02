@@ -2,6 +2,7 @@
 #
 # Auslöser:
 #   - Push auf main          → Builds als Download unter "Actions" → Lauf → "Artifacts"
+#   - Pull Request auf main  → bauen und testen vor dem Mergen (kein Release)
 #   - Tag v* (z. B. v0.3.0)   → zusätzlich GitHub-Release mit allen ZIPs
 #                               (v0.3.0-alpha / -beta / -rc → Vorabversion)
 #   - manuell                 → Actions → "Build" → "Run workflow"
@@ -14,6 +15,9 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
+  # pull requests into main: build and test before merging (no release)
+  pull_request:
+    branches: [main]
   workflow_dispatch:
     inputs:
       release_tag:
