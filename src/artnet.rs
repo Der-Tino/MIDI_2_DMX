@@ -181,7 +181,15 @@ fn run(shared: Arc<Shared>, params: Arc<BridgeParams>, stop: Arc<AtomicBool>) {
             let have_show = current_dir.is_some();
             shared.stale_config.store(have_show && !readable, Relaxed);
             if (forced || current_dir.as_ref() != Some(&dir) || new_fp != fp) && (readable || !have_show) {
-                let show = config::load_show(&dir, &patch);
+                let mut show = config::load_show(&dir, &patch);
+                // Simple mode: no routing, no fixed tempo, no external input – in effect only for
+                // the sender; the show the window edits and saves keeps everything
+                let all_inputs = show.inputs.clone();
+                if !shared.expert.load(Relaxed) {
+                    show.inputs.external = false;
+                    show.inputs.wires.clear();
+                    show.inputs.fixed_bpm = None;
+                }
                 crate::monitor::set_background(config::read_ui_prefs(&dir).monitor_background);
                 fp = config::fingerprint(&dir, &patch);
                 target = SocketAddrV4::new(show.artnet_ip, show.artnet_port);
@@ -236,6 +244,7 @@ fn run(shared: Arc<Shared>, params: Arc<BridgeParams>, stop: Arc<AtomicBool>) {
                         }
                     }
                 }
+                show.inputs = all_inputs;
                 if let Ok(mut g) = shared.show.lock() {
                     *g = Some(Arc::new(show));
                 }

@@ -193,6 +193,11 @@ impl Plugin for DmxBridge {
         }
         self.trig.set_sample_rate(buffer_config.sample_rate);
         inputs::register(&self.shared);
+        // Simple / Expert decides what the sender takes in – known before the window opens
+        let expert = config::read_ui_prefs(&artnet::effective_dir(&self.params)).expert;
+        if self.shared.expert.swap(expert, std::sync::atomic::Ordering::Relaxed) != expert {
+            self.shared.reload_request.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
         // REAPER (CLAP): switch on "Prevent anticipative FX" for our track, so the light
         // isn't sent up to 200 ms early (can be turned off under Settings → REAPER)
         if let Some(api) = context.reaper_api() {

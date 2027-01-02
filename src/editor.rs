@@ -142,6 +142,8 @@ struct UiState {
     mon_src_acc: f32,
     /// a scope knob is under the mouse: the page must not scroll with the wheel
     wheel_lock: bool,
+    /// all IPs in Settings are valid (for the save key at the top)
+    ip_ok: bool,
     /// monitor receive rate (packets per second, all / ArtDmx)
     mon_rx: (u64, u64, f64, f32, f32),
     /// scope power fade 0..1 (tube warms up / goes dark)
@@ -398,6 +400,10 @@ pub fn create(params: Arc<BridgeParams>, shared: Arc<Shared>) -> Option<Box<dyn 
                     return;
                 };
                 EXPERT.store(st.prefs.expert, Relaxed);
+                // Simple switches routing, tempo and external input off in the sender too
+                if shared.expert.swap(st.prefs.expert, Relaxed) != st.prefs.expert {
+                    shared.reload_request.store(true, Relaxed);
+                }
                 if st.tab == Tab::Library {
                     // own scroll areas (manufacturer list and details)
                     fixtures_subtabs(ui, st);
@@ -1079,7 +1085,7 @@ fn brand(ui: &mut egui::Ui, glow: f32) {
                 ui.painter().circle_filled(p, 12.0 * k, skin::AMBER.gamma_multiply(0.9 * glow));
             }
         }
-        let _ = resp.on_hover_text(concat!("Tino MIDI2DMX v", env!("CARGO_PKG_VERSION"), " – formerly MIDI ArtNet Bridge"));
+        let _ = resp.on_hover_text(concat!("MIDI2DMX v", env!("CARGO_PKG_VERSION")));
         // tagline under the wordmark (which starts at 400 of 360 px height)
         ui.horizontal(|ui| {
             ui.add_space(400.0 * size.y / 360.0);
@@ -1336,7 +1342,7 @@ fn top_right_controls(ui: &mut egui::Ui, params: &BridgeParams, shared: &Shared,
     ui.add_space(4.0);
     ui.label(t("Größe", "Size"));
     let mut scale = st.prefs.scale;
-    skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("scale")
+    skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("scale").icon(skin::combo_icon)
         .selected_text(format!("{:.0} %", scale * 100.0))
         .width(70.0)
         .show_ui(ui, |ui| {
@@ -1638,7 +1644,7 @@ fn compact_bar(ui: &mut egui::Ui, params: &BridgeParams, shared: &Shared, show: 
             ui.colored_label(YELLOW, t("⚠ Ausgabe aus", "⚠ Output off"));
         } else {
             let col = if st.rate > 0.5 { GREEN } else { YELLOW };
-            ui.colored_label(col, tf!("● {:.0} Pakete/s", "● {:.0} packets/s", st.rate)).on_hover_text(t(
+            ui.colored_label(col, tf!("● {:.0} Pkt/s", "● {:.0} pkt/s", st.rate)).on_hover_text(t(
                 "Art-Net-Pakete, die diese Bridge gerade sendet",
                 "Art-Net packets this bridge is sending right now",
             ));
@@ -1866,7 +1872,18 @@ fn tab_bar(ui: &mut egui::Ui, shared: &Shared, st: &mut UiState) {
 
 fn tab_buttons(ui: &mut egui::Ui, shared: &Shared, st: &mut UiState) {
     let patch_dirty = st.patch != st.patch_base || st.groups != st.groups_base;
-    let settings_dirty = st.settings != st.settings_base;
+    // Inputs and Settings share config.txt – each tab marks its own part
+    let (inputs_dirty, settings_dirty) = match (&st.settings, &st.settings_base) {
+        (Some(a), Some(b)) => {
+            let inp = a.inputs != b.inputs || a.midi != b.midi || a.aftertouch_input != b.aftertouch_input;
+            let mut rest = a.clone();
+            rest.inputs = b.inputs.clone();
+            rest.midi = b.midi;
+            rest.aftertouch_input = b.aftertouch_input;
+            (inp, rest != *b)
+        }
+        (a, b) => (false, a != b),
+    };
     let fx_dirty = st.fx_edit.as_ref().is_some_and(|f| f.dirty());
     let live_ovr = shared.override_state().0;
     let trigger = shared.inst.trigger.load(Relaxed);
@@ -1878,7 +1895,7 @@ fn tab_buttons(ui: &mut egui::Ui, shared: &Shared, st: &mut UiState) {
         (Tab::Live, "Live", false),
         (Tab::Patch, "Patch", patch_dirty),
         (Tab::Fixtures, "Fixtures", fx_dirty),
-        (Tab::Inputs, t("Eingänge", "Inputs"), false),
+        (Tab::Inputs, t("Eingänge", "Inputs"), inputs_dirty),
         (Tab::Settings, t("Einstellungen", "Settings"), settings_dirty),
     ];
     for (tab, label, dirty) in tabs {
@@ -2082,8 +2099,16 @@ fn diagnose(show: &Show, shared: &Shared, st: &UiState) -> Vec<DiagStep> {
         false,
         tf!("MIDI kommt an ({n} Nachrichten)", "MIDI arrives ({n} messages)"),
         t(
-            "Noch kein MIDI angekommen. Spielt die Spur? Geht ihr MIDI in dieses Plugin (Plugin auf der MIDI-Spur, Spur nicht stumm)?",
-            "No MIDI has arrived yet. Is the track playing? Does its MIDI go into this plugin (plugin on the MIDI track, track not muted)?",
+            "Noch kein MIDI angekommen. So kommt MIDI ins Plugin (REAPER): \
+             ① MIDI-Items auf derselben Spur wie das Plugin – Spur nicht stumm, Transport läuft. \
+             ② MIDI von einer anderen Spur: dort einen Send auf die Plugin-Spur mit „MIDI: All“ (Audio darf aus). \
+             ③ Live von einem Keyboard/Controller: Spur scharf schalten (Aufnahme) und Input-Monitoring an, MIDI-Eingang gewählt. \
+             Andere DAWs: Das Plugin muss als Instrument/MIDI-Effekt MIDI bekommen.",
+            "No MIDI has arrived yet. How MIDI gets into the plugin (REAPER): \
+             ① MIDI items on the same track as the plugin – track not muted, transport running. \
+             ② MIDI from another track: a send from there to the plugin track with \"MIDI: All\" (audio may be off). \
+             ③ Live from a keyboard/controller: arm the track for recording and switch on input monitoring, MIDI input selected. \
+             Other DAWs: the plugin has to get MIDI as an instrument / MIDI effect.",
         )
         .into(),
         None,
@@ -2092,6 +2117,38 @@ fn diagnose(show: &Show, shared: &Shared, st: &UiState) -> Vec<DiagStep> {
         let ev = shared.last_event.load(Relaxed);
         let ch = ((ev >> 16) & 0x0F) as u8;
         let note = ((ev >> 8) & 0xFF) as u8;
+        // the channel of the last note: mapped at all, and is that universe sent?
+        let map = show.midi[ch as usize];
+        step(
+            map.is_some() || show.note_slot.keys().any(|(c, _)| *c == ch),
+            false,
+            match map {
+                Some(m) => tf!("MIDI-Kanal {} → Universum {}, Block {}", "MIDI channel {} → universe {}, block {}", ch + 1, m.universe, m.block + 1),
+                None => tf!("MIDI-Kanal {} hat eigene Noten im Patch", "MIDI channel {} has its own notes in the patch", ch + 1),
+            },
+            tf!(
+                "Die Noten kommen auf MIDI-Kanal {} – der ist keinem Universum zugeordnet. Im MIDI-Item den Kanal prüfen (REAPER: Item-Eigenschaften / Kanal-Filter) oder unter Eingänge den Kanal zuordnen.",
+                "The notes arrive on MIDI channel {} – it isn't mapped to a universe. Check the channel in the MIDI item (REAPER: item properties / channel filter) or map the channel under Inputs.",
+                ch + 1,
+                ch + 1
+            ),
+            Some(Tab::Inputs),
+        );
+        if let Some(m) = map {
+            let off = config::outputs_for(&show.outputs, m.universe).iter().all(|k| *k == OutKind::Off);
+            step(
+                !off,
+                false,
+                tf!("Universum {} wird gesendet", "Universe {} is sent", m.universe),
+                tf!(
+                    "MIDI-Kanal {} geht auf Universum {}, dessen Ausgang auf „aus“ steht – unter Einstellungen → Ausgänge einschalten.",
+                    "MIDI channel {} goes to universe {}, whose output is \"off\" – switch it on under Settings → Outputs.",
+                    ch + 1,
+                    m.universe
+                ),
+                Some(Tab::Settings),
+            );
+        }
         let hits = show.note_slot.contains_key(&(ch, note))
             || show.midi[ch as usize].is_some_and(|m| show.lookup(m.universe, m.first_slot() + note as usize).is_some());
         step(
@@ -2500,7 +2557,7 @@ fn live_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, master: f32, output
             skin::switch(ui, &mut stage_view, &[(false, t("Liste", "List")), (true, t("Bühne", "Stage"))]);
             ui.add_space(10.0);
             ui.label(RichText::new(t("Info unter den Kacheln:", "Info below tiles:")).small());
-            skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("tileinfo")
+            skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("tileinfo").icon(skin::combo_icon)
                 .selected_text(tile_info_label(tile))
                 .width(110.0)
                 .show_ui(ui, |ui| {
@@ -5748,7 +5805,7 @@ fn groups_window(ctx: &egui::Context, st: &mut UiState) {
                         rename = Some((g.clone(), name.trim().to_string()));
                     }
                     let mut sel = *p;
-                    skin::keyed(ui, |ui| egui::ComboBox::from_id_salt(("grpmgrstage", k))
+                    skin::keyed(ui, |ui| egui::ComboBox::from_id_salt(("grpmgrstage", k)).icon(skin::combo_icon)
                         .selected_text(if sel == 0 { "–".to_string() } else { config::stage_label(sel).to_string() })
                         .width(130.0)
                         .show_ui(ui, |ui| {
@@ -5907,13 +5964,17 @@ fn patch_files(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &S
     let active = show.patch_name.clone();
     let mut result: Option<Result<String, String>> = None;
 
-    egui::Frame::group(ui.style()).fill(ui.visuals().faint_bg_color).show(ui, |ui| {
+    // outlined like the settings block, yellow with unsaved changes
+    egui::Frame::group(ui.style())
+        .fill(ui.visuals().faint_bg_color)
+        .stroke(egui::Stroke::new(1.0, if dirty { YELLOW } else { Color32::from_gray(70) }))
+        .show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(t("Patch:", "Patch:")).strong());
             let mut pick: Option<String> = None;
             let r = ui.add_enabled_ui(!dirty, |ui| {
-                skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("patchsel")
+                skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("patchsel").icon(skin::combo_icon)
                     .selected_text(patch_display_name(&active))
                     .width(240.0)
                     .show_ui(ui, |ui| {
@@ -6384,7 +6445,7 @@ fn channel_matrix(ui: &mut egui::Ui, show: &Show, shared: &Shared, e: &mut Patch
                             None => t("aus", "off").to_string(),
                             Some(f) => config::TEMPO_FACTORS.iter().find(|(v, _)| (v - f).abs() < 1e-3).map_or(format!("×{f}"), |(_, l)| format!("×{l}")),
                         };
-                        skin::keyed(ui, |ui| egui::ComboBox::from_id_salt(("tempo", id, ci))
+                        skin::keyed(ui, |ui| egui::ComboBox::from_id_salt(("tempo", id, ci)).icon(skin::combo_icon)
                             .selected_text(label(sel))
                             .width(110.0)
                             .show_ui(ui, |ui| {
@@ -6981,7 +7042,7 @@ fn qlc_import_ui(
              Scenes and chasers don't exist here – the show lives as MIDI in the DAW."));
     ui.horizontal_wrapped(|ui| {
         ui.label(t("QLC+-Projekt (.qxw):", "QLC+ project (.qxw):"));
-        skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("qlcfound")
+        skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("qlcfound").icon(skin::combo_icon)
             .selected_text(
                 std::path::Path::new(&st.qlc_path)
                     .file_name()
@@ -7301,7 +7362,7 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                     // group: pick one of the groups, or make a new one in the group manager
                     cell(ui, W[2], &mut |ui| {
                         let cur = e.group.trim().to_string();
-                        skin::keyed(ui, |ui| egui::ComboBox::from_id_salt(("grpsel", i))
+                        skin::keyed(ui, |ui| egui::ComboBox::from_id_salt(("grpsel", i)).icon(skin::combo_icon)
                             .selected_text(if cur.is_empty() { RichText::new("–").weak() } else { RichText::new(cur.as_str()) })
                             .width(W[2] - 10.0)
                             .show_ui(ui, |ui| {
@@ -7349,7 +7410,7 @@ fn patch_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Sha
                             let cur_label = cur_mode
                                 .map(|m| tf!("{} K.", "{} ch", m.channels.len()))
                                 .unwrap_or_else(|| "?".into());
-                            skin::keyed(ui, |ui| egui::ComboBox::from_id_salt(("mode", i))
+                            skin::keyed(ui, |ui| egui::ComboBox::from_id_salt(("mode", i)).icon(skin::combo_icon)
                                 .selected_text(cur_label)
                                 .width(W[4] - 8.0)
                                 .show_ui(ui, |ui| {
@@ -7868,7 +7929,7 @@ fn fixtures_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiStat
             let mut picked: Option<String> = None;
             let q = st.fx_query.trim().to_lowercase();
             let r = ui.add_enabled_ui(!fx_dirty, |ui| {
-            skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("fxsel")
+            skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("fxsel").icon(skin::combo_icon)
                 .selected_text(sel_label)
                 .width(300.0)
                 .height(420.0)
@@ -7976,7 +8037,7 @@ fn fixtures_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiStat
                         .desired_width(170.0),
                 );
                 if !folders.is_empty() {
-                    skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("fxfolders").selected_text("▾").width(24.0).show_ui(ui, |ui| {
+                    skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("fxfolders").icon(skin::combo_icon).selected_text("▾").width(24.0).show_ui(ui, |ui| {
                         for f in &folders {
                             if ui.selectable_label(false, f.as_str()).clicked() {
                                 st.fx_folder = f.clone();
@@ -8041,7 +8102,7 @@ fn fixtures_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiStat
             // create from a shipped template: the copy is yours, the template stays built in
             let mut from_tpl: Option<&TypeInfo> = None;
             let r = ui.add_enabled_ui(!fx_dirty, |ui| {
-            skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("fxtpl")
+            skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("fxtpl").icon(skin::combo_icon)
                 .selected_text(t("Aus Vorlage …", "From template …"))
                 .width(200.0)
                 .show_ui(ui, |ui| {
@@ -8089,7 +8150,7 @@ fn fixtures_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiStat
                         ti.file
                     ));
                     ui.horizontal_wrapped(|ui| {
-                        skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("qxfmode")
+                        skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("qxfmode").icon(skin::combo_icon)
                             .selected_text(
                                 ti.ft.modes
                                     .get(st.qxf_copy_mode)
@@ -8234,7 +8295,7 @@ fn fixtures_tab(ui: &mut egui::Ui, show: &Show, shared: &Shared, st: &mut UiStat
                     let ch = &mut fx.channels[c];
                     ui.horizontal_wrapped(|ui| {
                         ui.label(RichText::new(format!("{:>3}", c + 1)).monospace().strong());
-                        skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("kind")
+                        skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("kind").icon(skin::combo_icon)
                             .selected_text(ch.kind.label())
                             .width(150.0)
                             .show_ui(ui, |ui| {
@@ -8452,7 +8513,7 @@ fn caps_editor(ui: &mut egui::Ui, ch: &mut FixtureChannel, bpm: bool) {
                 .map(|n| ui.fonts(|f| f.layout_no_wrap(n.to_string(), egui::TextStyle::Button.resolve(ui.style()), Color32::WHITE).size().x))
                 .fold(0.0, f32::max)
                 + 28.0;
-            skin::keyed(ui, |ui| egui::ComboBox::from_id_salt(("eff", k))
+            skin::keyed(ui, |ui| egui::ComboBox::from_id_salt(("eff", k)).icon(skin::combo_icon)
                 .width(eff_w)
                 .selected_text(names[idx])
                 .show_ui(ui, |ui| {
@@ -8934,7 +8995,7 @@ fn outputs_section(ui: &mut egui::Ui, show: &Show, shared: &Arc<Shared>, st: &mu
                 // type
                 let mut choice = out_choice(&cur);
                 let before = choice;
-                skin::keyed(ui, |ui| egui::ComboBox::from_id_salt(("outkind", u))
+                skin::keyed(ui, |ui| egui::ComboBox::from_id_salt(("outkind", u)).icon(skin::combo_icon)
                     .selected_text(out_choice_label(choice))
                     .width(250.0)
                     .show_ui(ui, |ui| {
@@ -9025,7 +9086,7 @@ fn outputs_section(ui: &mut egui::Ui, show: &Show, shared: &Arc<Shared>, st: &mu
                                 .unwrap_or_else(|| tf!("{} (nicht angesteckt)", "{} (not plugged in)", port))
                         };
                         ui.horizontal(|ui| {
-                            skin::keyed(ui, |ui| egui::ComboBox::from_id_salt(("outport", u))
+                            skin::keyed(ui, |ui| egui::ComboBox::from_id_salt(("outport", u)).icon(skin::combo_icon)
                                 .selected_text(shown)
                                 .width(260.0)
                                 .show_ui(ui, |ui| {
@@ -9246,10 +9307,20 @@ fn inputs_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Ar
     // ---- this instance: the role is the first thing ----
     let mut c = shared.instance();
     let before = c.clone();
+    // what gets saved, always at the top
+    if !c.trigger {
+        settings_save_bar(ui, show, shared, st, true);
+        ui.add_space(6.0);
+    }
     section(ui, t("Diese Instanz", "This instance"), |ui| {
         ui.horizontal_wrapped(|ui| {
             let mut trig = c.trigger;
-            skin::segmented(ui, &mut trig, &[(false, "Main Instance"), (true, "Audio Trigger Instance")], false);
+            // Simple: only the main instance (a trigger instance can still switch back)
+            ui.add_enabled_ui(expert() || c.trigger, |ui| {
+                skin::segmented(ui, &mut trig, &[(false, "Main Instance"), (true, "Audio Trigger Instance")], false);
+            })
+            .response
+            .on_disabled_hover_text(t("Audio Trigger Instances gibt es im Expert-Modus.", "Audio trigger instances are in Expert mode."));
             c.trigger = trig;
             if c.trigger {
                 ui.add_space(12.0);
@@ -9301,13 +9372,18 @@ fn inputs_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Ar
         return;
     }
 
-    // unsaved changes: say so at the top too – the save bar is far down in this long tab
-    if st.settings != st.settings_base {
-        ui.add_space(4.0);
-        settings_save_bar(ui, show, shared, st, true);
-    }
     let Some(s) = st.settings.as_mut() else { return };
+    let groups: Vec<String> = all_groups(&st.patch, &st.extra_groups).into_iter().map(|(g, _)| g).filter(|g| !g.is_empty()).collect();
+    let devices: Vec<String> = show.fixtures.iter().map(|f| f.name.clone()).collect();
+    if !expert() {
+        ui.add_space(4.0);
+        ui.label(RichText::new(t(
+            "Simple-Modus: Routing, Tempo, externe Eingänge und Audio Trigger Instances sind aus – einstellen und nutzen im Expert-Modus.",
+            "Simple mode: routing, tempo, external input and audio trigger instances are off – set up and used in Expert mode.",
+        )).weak().small());
+    }
     // external input: the switch sits with the role – it decides what this instance takes in
+    if expert() {
     ui.add_space(4.0);
     ui.horizontal_wrapped(|ui| {
         helped(
@@ -9341,6 +9417,8 @@ fn inputs_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Ar
         });
     }
 
+    }
+
     // ---- MIDI channels: the second most important thing ----
     ui.add_space(6.0);
     midi_map_section(ui, s);
@@ -9370,7 +9448,8 @@ fn inputs_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Ar
         }
     });
 
-    // ---- tempo ----
+    // ---- tempo and routing (Expert) ----
+    if expert() {
     ui.add_space(6.0);
     section(ui, "Tempo", |ui| {
         let host = f32::from_bits(shared.tempo_bits.load(Relaxed));
@@ -9412,11 +9491,9 @@ fn inputs_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Ar
         ));
     });
 
-    // ---- routing ----
     ui.add_space(6.0);
-    let groups: Vec<String> = all_groups(&st.patch, &st.extra_groups).into_iter().map(|(g, _)| g).filter(|g| !g.is_empty()).collect();
-    let devices: Vec<String> = show.fixtures.iter().map(|f| f.name.clone()).collect();
     routing_section(ui, s, &seen, &groups, &devices, now_ms);
+    }
 
     // ---- automation slots (Expert) – inside the DAW, not external ----
     if expert() {
@@ -9434,7 +9511,7 @@ fn inputs_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Ar
         }
     }
 
-    if s.inputs.external {
+    if expert() && s.inputs.external {
         // ---- sources from outside ----
         ui.add_space(6.0);
         section(ui, t("Audio-Trigger dieser Spur", "Audio trigger of this track"), |ui| {
@@ -9513,7 +9590,6 @@ fn inputs_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Ar
     }
 
     ui.add_space(6.0);
-    settings_save_bar(ui, show, shared, st, true);
     info_line(ui, st);
 }
 
@@ -9590,7 +9666,7 @@ fn automation_section(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, sha
                         };
                         let mut k = kind;
                         let names = [t("– nichts –", "– nothing –"), t("Gruppen-Dimmer", "Group Dimmer"), t("Geräte-Dimmer", "Device Dimmer"), t("Kanal", "Channel")];
-                        skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("kind").selected_text(names[k as usize]).width(130.0).show_ui(ui, |ui| {
+                        skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("kind").icon(skin::combo_icon).selected_text(names[k as usize]).width(130.0).show_ui(ui, |ui| {
                             for (i, l) in names.iter().enumerate() {
                                 ui.selectable_value(&mut k, i as u8, *l);
                             }
@@ -9606,7 +9682,7 @@ fn automation_section(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, sha
                         }
                         match &mut sl.target {
                             config::SlotTarget::Group(g) => {
-                                skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("g").selected_text(g.as_str()).width(140.0).show_ui(ui, |ui| {
+                                skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("g").icon(skin::combo_icon).selected_text(g.as_str()).width(140.0).show_ui(ui, |ui| {
                                     for x in groups {
                                         ui.selectable_value(g, x.clone(), x.as_str());
                                     }
@@ -9614,7 +9690,7 @@ fn automation_section(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, sha
                             }
                             config::SlotTarget::Device(d) | config::SlotTarget::Channel(d, _) => {
                                 let dd = d.clone();
-                                skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("d").selected_text(dd.as_str()).width(140.0).show_ui(ui, |ui| {
+                                skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("d").icon(skin::combo_icon).selected_text(dd.as_str()).width(140.0).show_ui(ui, |ui| {
                                     for f in &devices {
                                         ui.selectable_value(d, f.name.clone(), f.name.as_str());
                                     }
@@ -9625,7 +9701,7 @@ fn automation_section(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, sha
                         if let config::SlotTarget::Channel(d, c) = &mut sl.target {
                             if let Some(f) = devices.iter().find(|f| &f.name == d) {
                                 let label = |i: usize| f.channels.get(i).map_or(format!("{}", i + 1), |ch| format!("{} · {}", i + 1, ch.label));
-                                skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("c").selected_text(label(*c as usize)).width(130.0).show_ui(ui, |ui| {
+                                skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("c").icon(skin::combo_icon).selected_text(label(*c as usize)).width(130.0).show_ui(ui, |ui| {
                                     for i in 0..f.channels.len() {
                                         ui.selectable_value(c, i as u16, label(i));
                                     }
@@ -9824,7 +9900,7 @@ fn routing_section(ui: &mut egui::Ui, s: &mut config::Settings, seen: &[crate::i
                 ui.push_id(("wire", i), |ui| {
                     ui.horizontal(|ui| {
                         let inactive = !s.inputs.external && !matches!(w.src, config::Source::Tempo(_));
-                        skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("src")
+                        skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("src").icon(skin::combo_icon)
                             .selected_text(RichText::new(source_label(&w.src, seen)).color(if inactive { Color32::from_gray(120) } else { Color32::from_gray(230) }))
                             .width(190.0)
                             .show_ui(ui, |ui| {
@@ -9861,7 +9937,7 @@ fn routing_section(ui: &mut egui::Ui, s: &mut config::Settings, seen: &[crate::i
                     ui.label("→");
                     ui.horizontal(|ui| {
                         let midi_ok = matches!(w.src, config::Source::MidiDevice { .. } | config::Source::Osc { .. });
-                        skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("dst")
+                        skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("dst").icon(skin::combo_icon)
                             .selected_text(target_label(&w.dst))
                             .width(170.0)
                             .show_ui(ui, |ui| {
@@ -9896,7 +9972,7 @@ fn routing_section(ui: &mut egui::Ui, s: &mut config::Settings, seen: &[crate::i
                             config::HitMode::Latch => 2,
                         };
                         let mut k = kind;
-                        skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("mode")
+                        skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("mode").icon(skin::combo_icon)
                             .selected_text(["Momentary", "One-Shot", "Latch"][k as usize])
                             .width(100.0)
                             .show_ui(ui, |ui| {
@@ -9917,7 +9993,7 @@ fn routing_section(ui: &mut egui::Ui, s: &mut config::Settings, seen: &[crate::i
                     });
                     ui.horizontal(|ui| {
                         let mut fixed = w.level.is_some();
-                        skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("lvl")
+                        skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("lvl").icon(skin::combo_icon)
                             .selected_text(if fixed { t("fest", "fixed") } else { t("nach Stärke", "by strength") })
                             .width(90.0)
                             .show_ui(ui, |ui| {
@@ -10055,7 +10131,7 @@ fn dmx_input_section(ui: &mut egui::Ui, shared: &Shared, s: &mut config::Setting
             }
             for (i, r) in s.inputs.routes.iter_mut().enumerate() {
                 ui.push_id(("route", i), |ui| {
-                    skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("proto")
+                    skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("proto").icon(skin::combo_icon)
                         .selected_text(match r.proto { config::InProto::ArtNet => "Art-Net", config::InProto::Sacn => "sACN", config::InProto::Osc => "OSC" })
                         .width(80.0)
                         .show_ui(ui, |ui| {
@@ -10071,7 +10147,7 @@ fn dmx_input_section(ui: &mut egui::Ui, shared: &Shared, s: &mut config::Setting
                 ui.label("→");
                 skin::field(ui, |ui| ui.add(egui::DragValue::new(&mut r.universe).range(0..=config::MAX_UNIVERSE)));
                 ui.push_id(("rule", i), |ui| {
-                    skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("rule")
+                    skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("rule").icon(skin::combo_icon)
                         .selected_text(r.mode.label())
                         .width(240.0)
                         .show_ui(ui, |ui| {
@@ -10116,6 +10192,9 @@ fn midi_map_section(ui: &mut egui::Ui, s: &mut config::Settings) {
                      Ein Universum (512 Kanäle) braucht 4 Blöcke: Block 1 = DMX 1–128, Block 2 = 129–256 usw.", "A MIDI channel has 128 notes and so drives 128 DMX channels = one block. \
                      A universe (512 channels) takes 4 blocks: block 1 = DMX 1–128, block 2 = 129–256 and so on."));
             let used: Vec<usize> = (0..16).filter(|&c| s.midi[c].is_some()).collect();
+            // universes whose output is "off": grey, but still adjustable
+            let outs = s.outputs.clone();
+            let not_sent = move |u: u16| config::outputs_for(&outs, u).iter().all(|k| *k == OutKind::Off);
             let mut remove: Option<usize> = None;
             let mut moved: Option<(usize, usize)> = None;
             egui::Grid::new("midimap").striped(true).num_columns(5).show(ui, |ui| {
@@ -10128,9 +10207,11 @@ fn midi_map_section(ui: &mut egui::Ui, s: &mut config::Settings) {
                     ui.end_row();
                 }
                 for &ch in &used {
+                    let off = s.midi[ch].is_some_and(|m| not_sent(m.universe));
+                    ui.visuals_mut().override_text_color = off.then_some(Color32::from_gray(115));
                     // the MIDI channel itself can be changed to any free one
                     let mut to = ch;
-                    skin::keyed(ui, |ui| egui::ComboBox::from_id_salt(("mch", ch))
+                    skin::keyed(ui, |ui| egui::ComboBox::from_id_salt(("mch", ch)).icon(skin::combo_icon)
                         .selected_text(format!("MIDI {}", ch + 1))
                         .width(90.0)
                         .show_ui(ui, |ui| {
@@ -10143,7 +10224,7 @@ fn midi_map_section(ui: &mut egui::Ui, s: &mut config::Settings) {
                     }
                     if let Some(m) = s.midi[ch].as_mut() {
                         skin::field(ui, |ui| ui.add(egui::DragValue::new(&mut m.universe).range(0..=config::MAX_UNIVERSE)));
-                        skin::keyed(ui, |ui| egui::ComboBox::from_id_salt(("blk", ch))
+                        skin::keyed(ui, |ui| egui::ComboBox::from_id_salt(("blk", ch)).icon(skin::combo_icon)
                             .selected_text(format!("{}", m.block + 1))
                             .width(40.0)
                             .show_ui(ui, |ui| {
@@ -10151,12 +10232,21 @@ fn midi_map_section(ui: &mut egui::Ui, s: &mut config::Settings) {
                                     ui.selectable_value(&mut m.block, b, format!("{}", b + 1));
                                 }
                             }));
-                        ui.label(format!("{}–{}", m.first_slot() + 1, m.first_slot() + BLOCK_SIZE));
+                        let range = format!("{}–{}", m.first_slot() + 1, m.first_slot() + BLOCK_SIZE);
+                        if off {
+                            ui.label(format!("{range} · {}", t("nicht gesendet", "not sent"))).on_hover_text(t(
+                                "Der Ausgang dieses Universums steht auf „aus“ (Einstellungen → Ausgänge). Die Zuordnung bleibt vorbereitet.",
+                                "This universe's output is \"off\" (Settings → Outputs). The mapping stays prepared.",
+                            ));
+                        } else {
+                            ui.label(range);
+                        }
                     }
                     if ui.add(skin::Key::new(RichText::new("×").size(16.0)).small().min_size(egui::vec2(28.0, 22.0))).on_hover_text(t("Zuordnung entfernen", "Remove mapping")).clicked() {
                         remove = Some(ch);
                     }
                     ui.end_row();
+                    ui.visuals_mut().override_text_color = None;
                 }
             });
             if let Some((from, to)) = moved {
@@ -10191,9 +10281,19 @@ fn midi_map_section(ui: &mut egui::Ui, s: &mut config::Settings) {
 
 /// Save / discard the working copy of config.txt (Settings and Inputs tab)
 fn settings_save_bar(ui: &mut egui::Ui, show: &Show, shared: &Arc<Shared>, st: &mut UiState, ip_ok: bool) {
-    // ---- save / discard settings ----
+    // ---- save / discard settings: an outlined block that says what is saved ----
     let dirty = st.settings != st.settings_base;
+    let edge = if dirty { YELLOW } else { Color32::from_gray(70) };
+    egui::Frame::NONE
+        .stroke(egui::Stroke::new(1.0, edge))
+        .corner_radius(4.0)
+        .inner_margin(egui::Margin::symmetric(8, 6))
+        .show(ui, |ui| {
+    ui.set_width(ui.available_width());
     ui.horizontal_wrapped(|ui| {
+        ui.label(RichText::new(t("Einstellungen & Eingänge", "Settings & inputs")).strong());
+        ui.label(RichText::new("config.txt").weak().monospace());
+        ui.separator();
         if ui
             .add_enabled(dirty && ip_ok, skin::Key::new(t("Einstellungen speichern", "Save settings")))
             .clicked()
@@ -10217,9 +10317,14 @@ fn settings_save_bar(ui: &mut egui::Ui, show: &Show, shared: &Arc<Shared>, st: &
             ui.colored_label(YELLOW, t("ungespeicherte Änderungen", "unsaved changes"));
         }
     });
+        });
 }
 
 fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &Arc<Shared>, st: &mut UiState) {
+    // what gets saved, always at the top (the IP check is from the frame before)
+    let ok_before = st.ip_ok;
+    settings_save_bar(ui, show, shared, st, ok_before);
+    ui.add_space(6.0);
     let mut ip_ok = true;
 
     // order by how often it's needed: how it all fits together, where the light goes,
@@ -10324,9 +10429,7 @@ fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &
     }
 
     ui.add_space(6.0);
-
-
-    settings_save_bar(ui, show, shared, st, ip_ok);
+    st.ip_ok = ip_ok;
     info_line(ui, st);
     ui.add_space(6.0);
 
@@ -10375,7 +10478,7 @@ fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &
                     if ui
                         .add_enabled(
                             prefs.window != config::DEFAULT_WINDOW,
-                            skin::Key::new(t("Standardgröße", "Default size")),
+                            skin::Key::new(t("Standardgröße", "Default size")).small(),
                         )
                         .clicked()
                     {
@@ -10385,7 +10488,7 @@ fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &
                 });
                 ui.end_row();
                 ui.label(t("Info unter Kacheln", "Info below tiles"));
-                skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("tileinfo2")
+                skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("tileinfo2").icon(skin::combo_icon)
                     .selected_text(tile_info_label(prefs.tile))
                     .show_ui(ui, |ui| {
                         for ti in [TileInfo::Nothing, TileInfo::Address, TileInfo::Dimmer, TileInfo::Midi] {
@@ -10491,7 +10594,6 @@ fn settings_tab(ui: &mut egui::Ui, show: &Show, params: &BridgeParams, shared: &
             RichText::new(concat!(
                 "v",
                 env!("CARGO_PKG_VERSION"),
-                " · MIDI → DMX · Art-Net · sACN · USB-DMX · CLAP / VST3 · GPL-3.0 · formerly MIDI ArtNet Bridge"
             ))
             .weak(),
         );
@@ -10537,7 +10639,7 @@ fn update_ui(ui: &mut egui::Ui, params: &BridgeParams, show: &Show, st: &mut UiS
     let state = update::state();
     ui.horizontal_wrapped(|ui| {
         let mut mode = st.prefs.updates;
-        skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("updmode")
+        skin::keyed(ui, |ui| egui::ComboBox::from_id_salt("updmode").icon(skin::combo_icon)
             .selected_text(update_mode_label(mode))
             .width(330.0)
             .show_ui(ui, |ui| {

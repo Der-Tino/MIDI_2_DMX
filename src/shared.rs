@@ -138,6 +138,8 @@ pub struct Shared {
     pub has_routes: AtomicBool,
     /// DAW automation of "Master" is switched on in Inputs
     pub master_auto: AtomicBool,
+    /// Expert mode: routing, fixed tempo and external input act only there
+    pub expert: AtomicBool,
     /// the DAW moved "Master" while that is switched off (hint in the window)
     pub master_ignored: AtomicBool,
     /// automation slots that moved since loading (only those act)
@@ -219,6 +221,7 @@ impl Default for Shared {
             routes: RwLock::new(Vec::new()),
             has_routes: AtomicBool::new(false),
             master_auto: AtomicBool::new(false),
+            expert: AtomicBool::new(false),
             master_ignored: AtomicBool::new(false),
             slot_moved: (0..crate::config::MAX_SLOTS).map(|_| AtomicBool::new(false)).collect(),
             dca_info: Mutex::new(Vec::new()),

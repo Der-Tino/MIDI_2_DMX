@@ -277,6 +277,16 @@ pub fn field<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     .inner
 }
 
+/// Drop-down arrow: always pointing down (egui turns it up when the list opens above)
+pub fn combo_icon(ui: &egui::Ui, rect: Rect, visuals: &egui::style::WidgetVisuals, _open: bool, _dir: egui::AboveOrBelow) {
+    let r = Rect::from_center_size(rect.center(), egui::vec2(rect.width() * 0.7, rect.height() * 0.45));
+    ui.painter().add(egui::Shape::convex_polygon(
+        vec![r.left_top(), r.right_top(), r.center_bottom()],
+        visuals.fg_stroke.color,
+        Stroke::NONE,
+    ));
+}
+
 /// Give an egui widget (drop-down, menu) the key look: its own flat frame is switched
 /// off and a key is slid in behind it – same shape, light and rim as every other key
 pub fn keyed<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {

@@ -1,4 +1,4 @@
-# DMX Bridge – settings
+# MIDI2DMX – settings
 # Saved changes are picked up automatically (after ~1 s). Everything after # is a comment.
 format = 1
 
@@ -34,3 +34,6 @@ midi13 = off
 midi14 = off
 midi15 = off
 midi16 = off
+
+# Universe 1 is prepared (MIDI 5–8) but not sent – switch it on under Settings → Outputs.
+output 1 = off
